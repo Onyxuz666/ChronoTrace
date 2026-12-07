@@ -27,9 +27,9 @@ Build an authorized, local-first benchmark laboratory for testing whether observ
 `pytest` passes offline; install instructions work; fake adapter produces reproducible event traces; protocol schema rejects infeasible/over-budget/invalid proposals; feature allowlist passes leakage tests; grouped splits preserve isolation; report explicitly labels synthetic data; budget/cancel/resume tested; CLI smoke demo produces a trace manifest and report without API keys, GPU, internet, or paid calls. See detailed phase acceptance criteria in the build document. Never represent this PR as proof of the research hypothesis.
 
 ## Repository state and working commands (added at M0)
-Status: **M0 + M1 implemented** (offline scaffold; local Ollama adapter). No real stack
-has been measured. Decisions/departures: `docs/decisions/0001-*.md` (M0) and
-`docs/decisions/0002-*.md` (M1). `docs/protocols/phase0_local.yaml` is unpinned and
+Status: **M0 + M1 implemented** (offline scaffold; local Ollama adapter) plus the
+data-quality additions in `docs/decisions/0003-*.md`. No real stack has been measured.
+Decisions/departures: `docs/decisions/0001-*.md` (M0), `0002-*.md` (M1), `0003-*.md`. `docs/protocols/phase0_local.yaml` is unpinned and
 unapproved: never run `chronotrace approve` on the user's behalf — approval is theirs.
 
 ```bash
@@ -51,3 +51,6 @@ Invariants enforced by tests (do not weaken them to make a change pass):
 - Ollama adapter: loopback only, `trust_env=False`, no redirects, digests pinned; a real
   stack is never timed with the virtual clock; resume refuses a changed stack.
 - Chunk gaps stay chunk gaps even when B1 `eval_count` equals the answer-event count.
+- `nui.*` host-state features exist only for the X1 audit; never add them to T*/X2/P1.
+  Host state is recorded on the real clock only (virtual runs stay byte-reproducible).
+- Resume refuses if the package `source_sha256` changed since the run started.

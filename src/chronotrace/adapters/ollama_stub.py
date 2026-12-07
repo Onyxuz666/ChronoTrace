@@ -8,6 +8,7 @@ timestamps (same process, same clock domain) can be compared exactly.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
 import threading
@@ -27,6 +28,7 @@ class StubOllama:
         version: str = "0.0.0-stub",
         fault: str | None = None,
         stall_s: float = 5.0,
+        vram_frac: float | None = 1.0,
     ) -> None:
         self.models = models or {"stub-a:1b": "a" * 64, "stub-b:1b": "b" * 64}
         self.gap_ms = gap_ms
@@ -35,6 +37,8 @@ class StubOllama:
         self.version = version
         self.fault = fault
         self.stall_s = stall_s
+        self.vram_frac = vram_frac  # None -> /api/ps unavailable (404)
+        self.loaded: list[str] = []
         self.send_log: list[list[int]] = []  # per /api/chat request: flush times (ns)
         self.requests: list[dict] = []
         self._server: ThreadingHTTPServer | None = None
@@ -66,6 +70,10 @@ class StubOllama:
             def log_message(self, *args) -> None:  # keep test output clean
                 return
 
+            def handle(self) -> None:  # client hang-ups are expected in fault tests
+                with contextlib.suppress(ConnectionResetError, BrokenPipeError):
+                    super().handle()
+
             def _json(self, code: int, obj: dict) -> None:
                 data = json.dumps(obj).encode()
                 self.send_response(code)
@@ -79,7 +87,21 @@ class StubOllama:
                 return json.loads(self.rfile.read(n) or b"{}")
 
             def do_GET(self) -> None:
-                if self.path == "/api/version":
+                if self.path == "/api/ps":
+                    if stub.vram_frac is None:
+                        self._json(404, {"error": "not found"})
+                        return
+                    size = 1_000_000_000
+                    self._json(
+                        200,
+                        {
+                            "models": [
+                                {"name": t, "model": t, "size": size, "size_vram": int(size * stub.vram_frac)}
+                                for t in stub.loaded
+                            ]
+                        },
+                    )
+                elif self.path == "/api/version":
                     self._json(200, {"version": stub.version})
                 elif self.path == "/api/tags":
                     self._json(
@@ -118,6 +140,8 @@ class StubOllama:
                 if body.get("model") not in stub.models:
                     self._json(404, {"error": f"model '{body.get('model')}' not found"})
                     return
+                if body["model"] not in stub.loaded:
+                    stub.loaded.append(body["model"])
                 if stub.fault == "http_500":
                     self._json(500, {"error": "internal"})
                     return

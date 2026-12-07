@@ -21,12 +21,14 @@ from chronotrace.adapters.base import (
     EventKind,
 )
 from chronotrace.capture.clock import MonotonicClock, VirtualClock, utc_now
+from chronotrace.capture.hoststate import HostSampler
 from chronotrace.design.factorial import build_plan
 from chronotrace.design.split import audit_isolation, make_assigner
 from chronotrace.hashing import sha256_file, stable_int
 from chronotrace.protocol.budget import BudgetExceeded, BudgetGuard, per_attempt_token_bound
 from chronotrace.protocol.models import AdapterId, Protocol
 from chronotrace.protocol.validate import may_execute, validate
+from chronotrace.provenance import code_provenance
 from chronotrace.storage import runio
 
 
@@ -127,6 +129,7 @@ def init_run(protocol: Protocol, out_root: Path, run_id: str | None = None) -> P
         "observation_boundary": protocol.execution.observation_boundary.value,
         "software": {
             "chronotrace": __version__,
+            "code": code_provenance(),
             "python": sys.version.split()[0],
             "platform": platform.platform(terse=True),
         },
@@ -161,6 +164,11 @@ def execute(
     ok, why = may_execute(protocol, validate(protocol))
     if not ok:
         raise ExecutionRefused(why)
+    started_code = (manifest.get("software") or {}).get("code") or {}
+    if started_code and started_code.get("source_sha256") != code_provenance()["source_sha256"]:
+        raise ExecutionRefused(
+            "chronotrace source changed since this run started; start a new run instead of resuming"
+        )
 
     cancel = cancel or CancelToken()
     adapter = adapter or default_adapter(protocol)
@@ -208,6 +216,9 @@ def execute(
     guard = BudgetGuard.from_protocol(protocol, manifest.get("budget"))
     per_attempt = per_attempt_token_bound(protocol)
     timeout_ns = int(protocol.execution.request_timeout_s * 1e9)
+    # Host nuisance state is only meaningful (and only recorded) on the real clock; virtual
+    # fixture runs stay byte-reproducible.
+    sampler = HostSampler() if clock_mode == "real" else None
     real_clock = MonotonicClock()
     session = {"started_utc": utc_now(), "clock_mode": clock_mode}
     manifest["sessions"].append(session)
@@ -244,6 +255,8 @@ def execute(
             attempt_no = last_attempt_no.get(row["attempt_key"], 0) + 1
             clock: Clock = VirtualClock() if clock_mode == "virtual" else real_clock
             wall0 = time.monotonic()
+            if sampler:
+                sampler.begin()
             record, events = _run_attempt(
                 protocol,
                 manifest["run_id"],
@@ -256,6 +269,7 @@ def execute(
                 caps.token_count_per_event,
             )
             wall = time.monotonic() - wall0
+            record["host_state"] = sampler.end() if sampler else None
             guard.settle(per_attempt, record["tokens_charged"], wall)
             last_attempt_no[row["attempt_key"]] = attempt_no
             if record["status"] not in ("ok", "cancelled"):

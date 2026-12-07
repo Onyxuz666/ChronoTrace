@@ -20,21 +20,30 @@ T2 = ACF + ("icg.diff_mad_rel", "icg.burst_frac", "icg.max_short_run_frac", "icg
 T3_NORM = ("icgn.mad", "icgn.iqr", "icgn.p10", "icgn.p90", "icgn.p95")
 T3 = T3_NORM + T1_FREE + T2  # no absolute durations
 P1 = ("cov.input_len_nominal", "cov.output_tokens")
+# P1 plus the server-measured prompt length (B1 prompt_eval_count). A separate set because
+# the fake adapter and B0-only stacks cannot report it; analysis adds it as an extra
+# length baseline when it is available.
+P1M = P1 + ("cov.input_tokens_measured",)
+# Nuisance covariates (host state). Used ONLY by the X1 audit model, which asks whether
+# the target label is predictable from conditions that should be balanced across it.
+NUISANCE = ("nui.cpu_pct", "nui.mem_pct", "nui.on_battery", "nui.gpu_temp_c", "nui.gpu_sm_clock_mhz")
 
 FEATURE_SETS: dict[str, tuple[str, ...]] = {
     "P0": (),
     "P1": P1,
+    "P1M": P1M,  # audit baseline: requires B1
     "T0": T0,
     "T1": T0 + T1,
     "T2": T0 + T1 + T2,
     "T3": T3,
     "X2": T0 + T1 + T2 + P1,
     "M1": T0 + M1,  # audit/control set: order-invariant (not a protocol endpoint)
+    "X1": NUISANCE,  # audit only: never combined with timing sets
 }
 
-ALLOWLIST: frozenset[str] = frozenset(T0 + T1 + T2 + T3 + P1)
+ALLOWLIST: frozenset[str] = frozenset(T0 + T1 + T2 + T3 + P1M + NUISANCE)
 
 # Minimum observed gaps for each family to be eligible (spec section 8).
 MIN_GAPS = {"T0": 1, "T1": 8, "T2": 32, "T3": 32}
 
-FEATURE_VERSION = "icg-1"
+FEATURE_VERSION = "icg-2"

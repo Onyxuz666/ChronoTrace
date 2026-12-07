@@ -252,6 +252,11 @@ class OllamaOptions(Strict):
     load_flag_ms: float = Field(
         default=50.0, ge=0, description="load_duration above this flags model_load_in_request"
     )
+    require_full_gpu: bool = Field(
+        default=True,
+        description="declared condition: model weights fully in GPU memory (checked via /api/ps "
+        "after every request); violations are flagged gpu_residency_violation and excluded",
+    )
 
 
 class Execution(Strict):

@@ -47,6 +47,17 @@ Apache-2.0. Both are fine for private local measurement; check terms before publ
 6. Drift: per-block GPU snapshots and per-block median TTFC/gap reported; any monotone
    trend is flagged, not corrected.
 7. Copy compliance reported per model (noncompliance is an outcome, not a failure).
+8. GPU residency: `/api/ps` checked after every request; 100% of measured attempts fully
+   in VRAM. Attempts flagged `gpu_residency_violation` are excluded and counted; more
+   than 5% excluded fails G0 (the declared condition was not held).
+9. Output determinism (`content_retention: hash`, only a SHA-256 of the answer is kept):
+   ≥95% of attempts match their cell × prompt modal output. Lower means "same condition"
+   did not mean "same computation"; report it, do not silently proceed.
+10. Nuisance audit (X1): host CPU load, memory, battery, GPU temperature/clock recorded
+    per request. X1 gain vs P0 must not exceed the practical margin; if it does, timing
+    gains in that run are flagged as possibly confounded.
+11. Provenance: the report names the git commit and source hash of the code that
+    collected and analysed the data; `git_dirty=false` for any run you intend to cite.
 
 Explicitly not concluded: whether the models are distinguishable. Analysis tables are
 produced only to exercise the pipeline; 8 test requests support no such claim.

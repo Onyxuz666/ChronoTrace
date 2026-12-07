@@ -84,6 +84,41 @@ def b1_vs_b0(attempts: list[dict], by_attempt: dict) -> dict | None:
     }
 
 
+def output_determinism(attempts: list[dict]) -> dict | None:
+    """Fraction of successful measured attempts whose output hash equals the modal output
+    of their cell x prompt-family group (requires content_retention: hash). With
+    temperature 0 and a copy task the expected value is 1.0; lower values mean the
+    'same condition' did not produce the same computation, which inflates timing variance.
+    The cache-bust nonce makes prompts differ slightly, so this is a check, not a proof."""
+    groups: dict[tuple, list[str]] = {}
+    for a in attempts:
+        h = (a.get("server_stats") or {}).get("output_sha256")
+        if a["final"] and a["status"] == "ok" and not a["warmup"] and h:
+            groups.setdefault((cell_key(a["cell"]), a["prompt_family"]), []).append(h)
+    if not groups:
+        return None
+    n = sum(len(v) for v in groups.values())
+    modal = sum(Counter(v).most_common(1)[0][1] for v in groups.values())
+    return {
+        "n_attempts": n,
+        "n_groups": len(groups),
+        "groups_single_output": sum(1 for v in groups.values() if len(set(v)) == 1),
+        "modal_output_frac": modal / n,
+    }
+
+
+def host_state_summary(attempts: list[dict]) -> dict | None:
+    rows = [a["host_state"] for a in attempts if a.get("host_state")]
+    if not rows:
+        return None
+    keys = ("cpu_pct", "mem_pct", "gpu_temp_c", "gpu_sm_clock_mhz", "gpu_power_w")
+    return {
+        "n_attempts": len(rows),
+        "on_battery_attempts": sum(1 for r in rows if r.get("on_battery")),
+        **{k: _summ([r[k] for r in rows if isinstance(r.get(k), int | float)]) for k in keys},
+    }
+
+
 def audit_run(run_dir: Path) -> dict:
     run_dir = Path(run_dir)
     protocol = Protocol.model_validate(runio.read_json(run_dir / runio.PROTOCOL))
@@ -175,5 +210,7 @@ def audit_run(run_dir: Path) -> dict:
             for f in EXCLUSION_FLAGS
         },
         "b1_vs_b0": b1,
+        "output_determinism": output_determinism(attempts),
+        "host_state": host_state_summary(attempts),
         "problems": problems,
     }

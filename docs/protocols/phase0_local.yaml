@@ -60,7 +60,7 @@ budget:
   assumed_seconds_per_request: 10.0
 privacy:
   allowed_hosts: [127.0.0.1, localhost, '::1']
-  content_retention: none
+  content_retention: hash
   human_data_allowed: false
 execution:
   adapter: ollama

@@ -91,6 +91,8 @@ preserved or reconciled; the handover documents were copied in verbatim
       environment manifest (Ollama version, model digests, GPU/driver, OS/WSL path),
       `calibrate` on the target host → **Phase 0 only after approval**
       (`docs/protocols/phase0_local_proposal.md`).
+- [x] **Data-quality additions** (see 0003): provenance, GPU residency, output hashes,
+  measured input length (P1M), host state + X1 nuisance audit.
 - [ ] **M2** Phase 1 one-stack pilot (192); variance → power/precision simulation; freeze
       Phase 2 protocol and gate margins.
 - [ ] **M3** second compatible stack (llama.cpp server, same GGUF), async runner + load

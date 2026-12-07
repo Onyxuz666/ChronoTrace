@@ -39,6 +39,19 @@
       "title": "Final",
       "type": "boolean"
     },
+    "host_state": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Host State"
+    },
     "length_bin": {
       "title": "Length Bin",
       "type": "integer"

@@ -14,7 +14,7 @@ from chronotrace.hashing import sha256_file
 from chronotrace.protocol.models import Protocol
 from chronotrace.storage import runio
 from chronotrace.storage.schemas import SCHEMAS, AttemptRecord, EventRecord, schema_json
-from tests.conftest import ROOT, patch
+from tests.conftest import ROOT, load_cfg, patch
 
 
 def _p(cfg, **ch):
@@ -250,3 +250,11 @@ def test_cli_smoke_and_exit_codes(tmp_path):
     assert runner.invoke(app, ["audit", str(run_dir)]).exit_code == 0
     r = runner.invoke(app, ["plan", str(ROOT / "configs" / "phase2_plan.yaml"), "--json"])
     assert r.exit_code == 0 and json.loads(r.output)["budget"]["total_planned_attempts"] == 768
+
+
+def test_virtual_runs_record_no_host_state(tmp_path):
+    rd = init_run(Protocol.model_validate(load_cfg()), tmp_path)
+    execute(rd)
+    atts = runio.read_jsonl(rd / runio.ATTEMPTS)
+    assert all(a["host_state"] is None for a in atts)
+    assert audit_run(rd)["host_state"] is None

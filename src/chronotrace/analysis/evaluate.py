@@ -23,6 +23,7 @@ from chronotrace.features.extract import TimingTrace, build_traces, eligible_att
 from chronotrace.features.registry import FEATURE_SETS
 from chronotrace.hashing import stable_int
 from chronotrace.protocol.models import Protocol
+from chronotrace.provenance import code_provenance
 from chronotrace.storage import runio
 
 EPS = 1e-15
@@ -102,10 +103,14 @@ def evaluate_split(
     train_mask,
     group_of,
     seed: int,
+    set_cols: dict[str, tuple[str, ...]] | None = None,
 ) -> dict:
-    """Fit on train rows, score on test rows, all sets on the same eligible rows."""
+    """Fit on train rows, score on test rows, all sets on the same eligible rows.
+    ``set_cols`` may narrow a registered set to a subset of its columns (audits only)."""
+    cols_of = {**FEATURE_SETS, **(set_cols or {})}
+    assert all(set(v) <= set(FEATURE_SETS[k]) for k, v in (set_cols or {}).items())
     compare = list(dict.fromkeys(["P0", baseline, *sets]))
-    cols_union = tuple(sorted({c for s in compare for c in FEATURE_SETS[s]}))
+    cols_union = tuple(sorted({c for s in compare for c in cols_of[s]}))
     usable = [a for a in attempts if a["attempt_key"] in rows_by_key]
     elig = [a for a in usable if _eligible(rows_by_key[a["attempt_key"]], cols_union)]
     train = [a for a in elig if train_mask(a)]
@@ -135,7 +140,7 @@ def evaluate_split(
     rte = [rows_by_key[a["attempt_key"]] for a in test]
     losses: dict[str, np.ndarray] = {}
     for s in compare:
-        cols = FEATURE_SETS[s]
+        cols = cols_of[s]
         try:
             p = fit_predict(s, _matrix(rtr, cols), ytr, _matrix(rte, cols), classes, seed)
         except Undefined as e:
@@ -257,7 +262,13 @@ def analyze(run_dir: Path, seed: int | None = None, n_perm: int = 20) -> dict:
             return a["prompt_family"]
         return a["block"]  # block or session (session == block in M0)
 
-    out: dict = {"policy": policy, "metrics": {}, "controls": {}, "exploratory_cv": {}}
+    out: dict = {
+        "policy": policy,
+        "analysis_code": code_provenance(),
+        "metrics": {},
+        "controls": {},
+        "exploratory_cv": {},
+    }
     for m in protocol.metrics:
         sets = [s.value for s in m.feature_sets]
         primary = evaluate_split(
@@ -294,6 +305,51 @@ def analyze(run_dir: Path, seed: int | None = None, n_perm: int = 20) -> dict:
                 m.target_factor,
                 sets,
                 m.baseline.value,
+                lambda a: a["split"] == "train",
+                cluster,
+                seed,
+            )
+        # Audit A: X1 nuisance model. If host conditions (CPU load, battery, GPU temperature/
+        # clock) predict the target, they were not balanced across it and timing gains may
+        # be confounded. Defined only on real-clock runs that recorded host state.
+        # Use the host metrics this machine actually reported (e.g. no GPU sensors -> CPU only).
+        x1_cols = tuple(
+            c
+            for c in FEATURE_SETS["X1"]
+            if rows and all(r["features"].get(c) is not None for r in rows.values())
+        )
+        if not x1_cols:
+            x1 = {"undefined": "host state not recorded (virtual clock or no sensors)", "flag": "undefined"}
+        else:
+            x1 = evaluate_split(
+                rows,
+                attempts,
+                m.target_factor,
+                ["X1"],
+                "P0",
+                lambda a: a["split"] == "train",
+                cluster,
+                seed,
+                set_cols={"X1": x1_cols},
+            )
+            x1["columns"] = list(x1_cols)
+            g = (x1["sets"].get("X1") or {}).get("gain_bits_vs_P0")
+            x1["flag"] = (
+                "undefined"
+                if g is None
+                else "nuisance_predicts_target"
+                if g > m.practical_margin_bits
+                else "ok"
+            )
+        out["controls"][f"{m.id}:nuisance_x1"] = x1
+        # Audit B: server-measured input length as an extra length baseline (needs B1).
+        if any(r["features"].get("cov.input_tokens_measured") is not None for r in rows.values()):
+            out["controls"][f"{m.id}:measured_length_baseline"] = evaluate_split(
+                rows,
+                attempts,
+                m.target_factor,
+                sets,
+                "P1M",
                 lambda a: a["split"] == "train",
                 cluster,
                 seed,

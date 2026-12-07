@@ -450,3 +450,76 @@ def test_phase0_protocol_only_needs_pinning():
 
     est = estimate(Protocol.model_validate(data))
     assert est["total_planned_attempts"] == 40 and est["warmup_attempts"] == 8
+
+
+# ----------------------------------------------------------------- data-quality additions (group 1)
+
+
+def test_provenance_recorded_and_resume_refused_on_code_change(tmp_path, monkeypatch):
+    import chronotrace.capture.runner as runner_mod
+
+    with StubOllama(gap_ms=0.5) as stub:
+        rd, _ = _run_partial(stub, tmp_path)
+        code = runio.read_json(rd / runio.MANIFEST)["software"]["code"]
+        assert len(code["source_sha256"]) == 64 and "git_commit" in code
+        monkeypatch.setattr(runner_mod, "code_provenance", lambda: {**code, "source_sha256": "0" * 64})
+        with pytest.raises(ExecutionRefused, match="source"):
+            execute(rd, clock_mode="real")
+
+
+@pytest.mark.parametrize(
+    "vram,flag,excluded",
+    [(0.5, "gpu_residency_violation", True), (None, "gpu_residency_unknown", False)],
+)
+def test_gpu_residency_checked_after_each_request(tmp_path, vram, flag, excluded):
+    with StubOllama(gap_ms=0.5, vram_frac=vram) as stub:
+        rd, res = _run(stub, tmp_path)
+    assert res.status == "complete"
+    atts = runio.read_jsonl(rd / runio.ATTEMPTS)
+    assert all(flag in a["qa_flags"] for a in atts)
+    assert all(a["server_stats"]["vram_frac"] == vram for a in atts)
+    assert (eligible_attempts(rd) == []) is excluded
+
+
+def test_partial_offload_only_flagged_when_not_required(tmp_path):
+    with StubOllama(gap_ms=0.5, vram_frac=0.5) as stub:
+        rd, _ = _run(stub, tmp_path, **{"execution.ollama.require_full_gpu": False})
+    atts = runio.read_jsonl(rd / runio.ATTEMPTS)
+    assert all("partial_gpu_offload" in a["qa_flags"] for a in atts)
+    assert eligible_attempts(rd)
+
+
+def test_full_residency_not_flagged(tmp_path):
+    with StubOllama(gap_ms=0.5) as stub:
+        rd, _ = _run(stub, tmp_path)
+    atts = runio.read_jsonl(rd / runio.ATTEMPTS)
+    assert all(a["server_stats"]["vram_frac"] == 1.0 for a in atts)
+    assert not any(f.startswith("gpu_residency") for a in atts for f in a["qa_flags"])
+
+
+def test_output_hash_determinism_measured_input_and_host_state(tmp_path):
+    with StubOllama(gap_ms=0.5) as stub:
+        rd, _ = _run(stub, tmp_path, **{"privacy.content_retention": "hash"})
+    atts = runio.read_jsonl(rd / runio.ATTEMPTS)
+    assert all(len(a["server_stats"]["output_sha256"]) == 64 for a in atts)
+    assert all(a["host_state"] is not None and "cpu_pct" in a["host_state"] for a in atts)
+    audit = audit_run(rd)
+    assert audit["output_determinism"]["modal_output_frac"] == 1.0
+    assert audit["host_state"]["n_attempts"] == len(atts)
+    rows = featurize_run(rd)
+    assert all(r["features"]["cov.input_tokens_measured"] > 0 for r in rows)
+    assert all(r["features"]["nui.cpu_pct"] is not None for r in rows)
+    _, mp, rep = write_report(rd)
+    text = mp.read_text()
+    assert "Output determinism: 100.0%" in text and "## Code provenance" in text
+    ctrls = rep["results"]["controls"]
+    x1 = next(v for k, v in ctrls.items() if k.endswith(":nuisance_x1"))
+    assert "nui.cpu_pct" in x1["columns"] and x1["flag"] in ("ok", "nuisance_predicts_target")
+    assert any(k.endswith(":measured_length_baseline") for k in ctrls)
+
+
+def test_output_hash_absent_without_retention(tmp_path):
+    with StubOllama(gap_ms=0.5) as stub:
+        rd, _ = _run(stub, tmp_path)
+    assert all("output_sha256" not in a["server_stats"] for a in runio.read_jsonl(rd / runio.ATTEMPTS))
+    assert audit_run(rd)["output_determinism"] is None

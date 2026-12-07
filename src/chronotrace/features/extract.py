@@ -16,6 +16,7 @@ from chronotrace.features.registry import (
     ACF,
     ALLOWLIST,
     MIN_GAPS,
+    NUISANCE,
     T0,
     T1,
     T2,
@@ -32,6 +33,8 @@ class TimingTrace:
     content_t_ns: tuple[int, ...]  # non-empty content events, in arrival order
     input_len_nominal: int
     output_tokens: int | None  # None when chunk multiplicity is not verified
+    input_tokens_measured: int | None = None  # server prompt_eval_count (B1), if reported
+    nuisance: tuple[tuple[str, float], ...] = ()  # host state; X1 audit only
 
 
 def _acf(x: np.ndarray, k: int) -> float | None:
@@ -58,6 +61,16 @@ def extract(trace: TimingTrace) -> tuple[dict[str, float | None], dict[str, str]
     missing: dict[str, str] = {}
 
     feats["cov.input_len_nominal"] = float(trace.input_len_nominal)
+    if trace.input_tokens_measured is not None:
+        feats["cov.input_tokens_measured"] = float(trace.input_tokens_measured)
+    else:
+        missing["cov.input_tokens_measured"] = "no_server_aggregate"
+    nui = dict(trace.nuisance)
+    for name in NUISANCE:
+        if nui.get(name) is not None:
+            feats[name] = float(nui[name])
+        else:
+            missing[name] = "host_state_not_recorded"
     if trace.output_tokens is not None:
         feats["cov.output_tokens"] = float(trace.output_tokens)
     else:
@@ -146,7 +159,7 @@ def extract(trace: TimingTrace) -> tuple[dict[str, float | None], dict[str, str]
 
 # Predeclared exclusion rules: attempts carrying these QA flags are not timing
 # observations of the warm-serving condition. They are counted, never silently dropped.
-EXCLUSION_FLAGS = ("model_load_in_request",)
+EXCLUSION_FLAGS = ("model_load_in_request", "gpu_residency_violation")
 TIMING_CHANNELS = (None, "answer")  # reasoning-channel events are a separate stream
 
 
@@ -193,8 +206,27 @@ def build_traces(run_dir: Path) -> dict[str, TimingTrace]:
             content_t_ns=tuple(content.get(key, ())),
             input_len_nominal=a["length_bin"],
             output_tokens=_output_tokens(a, tokens.get(key)),
+            input_tokens_measured=_input_tokens(a),
+            nuisance=_nuisance(a),
         )
     return out
+
+
+def _input_tokens(attempt: dict) -> int | None:
+    v = (attempt.get("server_stats") or {}).get("prompt_eval_count")
+    return v if isinstance(v, int) else None
+
+
+def _nuisance(attempt: dict) -> tuple[tuple[str, float], ...]:
+    hs = attempt.get("host_state") or {}
+    vals = {
+        "nui.cpu_pct": hs.get("cpu_pct"),
+        "nui.mem_pct": hs.get("mem_pct"),
+        "nui.on_battery": None if hs.get("on_battery") is None else float(hs["on_battery"]),
+        "nui.gpu_temp_c": hs.get("gpu_temp_c"),
+        "nui.gpu_sm_clock_mhz": hs.get("gpu_sm_clock_mhz"),
+    }
+    return tuple((k, float(v)) for k, v in vals.items() if isinstance(v, int | float))
 
 
 def _output_tokens(attempt: dict, from_events: int | None) -> int | None:

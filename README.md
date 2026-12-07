@@ -40,6 +40,17 @@ in [`CLAUDE.md`](CLAUDE.md).
 - `inventory`, `pin`, `approve` (human, interactive) and `calibrate --loopback` commands;
   a bundled Ollama-compatible stub server for offline tests; opt-in `live` tests.
 
+## Data-quality additions (decision 0003)
+
+- Code provenance (git commit, dirty flag, package source hash) in every manifest and
+  report; resume refuses changed code.
+- GPU residency checked via `/api/ps` after every request (`gpu_residency_violation`
+  is a predeclared exclusion).
+- Output fingerprints (`content_retention: hash`) and an output-determinism audit.
+- Server-measured prompt length as an extra length baseline (`P1M`).
+- Per-request host state (CPU, memory, battery, GPU temperature/clock) and an X1
+  nuisance audit that flags runs where conditions, not timing, predict the target.
+
 ## Install and run (no API keys, GPU, internet or spend needed)
 
 Requires [uv](https://docs.astral.sh/uv/). On Windows use PowerShell; commands are identical.

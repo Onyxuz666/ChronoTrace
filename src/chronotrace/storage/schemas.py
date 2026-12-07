@@ -54,6 +54,7 @@ class AttemptRecord(BaseModel):
     tokens_charged: int
     clock_domain: str
     wall_utc: str
+    host_state: dict | None = None
 
 
 class ManifestRecord(BaseModel):

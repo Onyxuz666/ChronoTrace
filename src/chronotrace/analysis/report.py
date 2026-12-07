@@ -41,6 +41,10 @@ def build_report(run_dir: Path) -> dict:
         "protocol_id": protocol.protocol_id,
         "protocol_hash": manifest["protocol_hash"],
         "code_version": __version__,
+        "code_provenance": {
+            "run": (manifest.get("software") or {}).get("code"),
+            "analysis": results.get("analysis_code"),
+        },
         "feature_version": FEATURE_VERSION,
         "observation_boundary": manifest["observation_boundary"],
         "gap_semantics": "inter-chunk/event gaps (ICG) at the client boundary; NOT inter-token times",
@@ -131,6 +135,18 @@ def render_markdown(rep: dict) -> str:
             f"- Client first→last answer span minus server eval_duration (ms): {b1['client_span_minus_server_eval_ms']}",
             f"- Client span / server eval_duration: {b1['client_span_over_server_eval_ratio']}",
         ]
+    det = a.get("output_determinism")
+    if det:
+        L.append(
+            f"- Output determinism: {det['modal_output_frac']:.1%} of {det['n_attempts']} attempts match their "
+            f"cell×prompt modal output; {det['groups_single_output']}/{det['n_groups']} groups fully identical"
+        )
+    hs = a.get("host_state")
+    if hs:
+        L.append(
+            f"- Host state recorded for {hs['n_attempts']} attempts (on battery: {hs['on_battery_attempts']}); "
+            f"CPU% {hs['cpu_pct']}; GPU °C {hs['gpu_temp_c']}; SM clock MHz {hs['gpu_sm_clock_mhz']}"
+        )
     env = rep.get("environment")
     if env:
         L += ["", "## Environment", ""]
@@ -192,12 +208,33 @@ def render_markdown(rep: dict) -> str:
             for s, v in r["sets"].items()
             if s != "P0" and "undefined" not in v
         ]
+        if cid.endswith(":nuisance_x1"):
+            L.append(
+                f"- `{cid}` (host conditions predicting the target; should be ≈0): "
+                + ("; ".join(parts) or "—")
+                + f" → **{r.get('flag')}**"
+            )
+            continue
+        if cid.endswith(":measured_length_baseline"):
+            parts = [
+                f"{s}: {_fmt(v.get('gain_bits_vs_P1M'))}"
+                for s, v in r["sets"].items()
+                if s not in ("P0", "P1M") and "undefined" not in v
+            ]
+            L.append(f"- `{cid}` gain vs measured-length baseline P1M (bits): " + "; ".join(parts))
+            continue
         L.append(f"- `{cid}` gain vs P0 (bits): " + "; ".join(parts))
     if rep["results"]["exploratory_cv"]:
         L += ["", "## Exploratory leave-one-block-out (gain vs baseline, bits)", ""]
         for mid, folds in rep["results"]["exploratory_cv"].items():
             for f, v in folds.items():
                 L.append(f"- `{mid}` {f}: " + ", ".join(f"{k}={_fmt(x)}" for k, x in v.items()))
+    cp = rep.get("code_provenance") or {}
+    L += ["", "## Code provenance", ""] + [
+        f"- {k}: commit `{(v or {}).get('git_commit')}` dirty={(v or {}).get('git_dirty')} "
+        f"source `{((v or {}).get('source_sha256') or '')[:16]}`"
+        for k, v in cp.items()
+    ]
     L += ["", "## Data hashes", ""] + [f"- `{k}`: `{v}`" for k, v in rep["data_hashes"].items()]
     L += ["", "## Limitations", ""] + [f"- {x}" for x in rep["limitations"]]
     if rep["watermark"]:

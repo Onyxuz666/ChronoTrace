@@ -77,6 +77,7 @@ class OllamaAdapter:
             transport=transport,
         )
         self._stats: ServerStats | None = None
+        self._last_tag = ""
 
     # ------------------------------------------------------------------ contract
     def capabilities(self) -> Capabilities:
@@ -183,6 +184,7 @@ class OllamaAdapter:
     def stream(self, request: AdapterRequest, clock: Clock) -> Iterator[AdapterEvent]:
         self._stats = None
         body, reference = self.request_body(request)
+        self._last_tag = body["model"]
         answer: list[str] = []
         n_answer = n_reasoning = 0
         seq = 0
@@ -268,8 +270,35 @@ class OllamaAdapter:
             extra=extra,
         )
 
+    def residency(self, tag: str) -> dict:
+        """Where the model currently lives (Ollama /api/ps): bytes total vs in VRAM."""
+        try:
+            r = self.client.get("/api/ps")
+            loaded = r.json().get("models", []) if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            loaded = None
+        if loaded is None:
+            return {"vram_frac": None, "loaded_models": None}
+        me = next((m for m in loaded if tag in (m.get("name"), m.get("model"))), None)
+        frac = None
+        if me and me.get("size"):
+            frac = (me.get("size_vram") or 0) / me["size"]
+        return {"vram_frac": frac, "loaded_models": len(loaded)}
+
     def final_stats(self) -> ServerStats | None:
-        return self._stats
+        """Called by the runner after the stream has ended (outside the timed window)."""
+        st = self._stats
+        if st is not None and "vram_frac" not in st.extra:
+            res = self.residency(self._last_tag)
+            st.extra.update(res)
+            frac = res["vram_frac"]
+            if frac is None:
+                st.extra["qa_flags"].append("gpu_residency_unknown")
+            elif frac < 0.999:
+                st.extra["qa_flags"].append(
+                    "gpu_residency_violation" if self.opts.require_full_gpu else "partial_gpu_offload"
+                )
+        return st
 
     def close(self) -> None:
         self.client.close()
