@@ -182,6 +182,19 @@
           "minimum": 0,
           "title": "Warmup Requests Per Block",
           "type": "integer"
+        },
+        "whole_plot_factor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "split-plot ordering: within each block, levels of this factor are visited in a seeded random order as contiguous sub-blocks, each preceded by its own warm-ups (use for factors that are expensive to switch, e.g. loading a model)",
+          "title": "Whole Plot Factor"
         }
       },
       "required": [
@@ -211,6 +224,17 @@
         "observation_boundary": {
           "$ref": "#/$defs/ObservationBoundary",
           "default": "client_event"
+        },
+        "ollama": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OllamaOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "request_timeout_s": {
           "default": 60.0,
@@ -434,6 +458,112 @@
       "title": "ObservationBoundary",
       "type": "string"
     },
+    "OllamaModel": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "pinned from /api/tags by `chronotrace pin`",
+          "title": "Digest"
+        },
+        "tag": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/\\-]{0,127}$",
+          "title": "Tag",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag"
+      ],
+      "title": "OllamaModel",
+      "type": "object"
+    },
+    "OllamaOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "default": "http://127.0.0.1:11434",
+          "title": "Base Url",
+          "type": "string"
+        },
+        "connect_timeout_s": {
+          "default": 10.0,
+          "exclusiveMinimum": 0,
+          "title": "Connect Timeout S",
+          "type": "number"
+        },
+        "keep_alive": {
+          "default": "10m",
+          "pattern": "^-?[0-9]+[smh]?$",
+          "title": "Keep Alive",
+          "type": "string"
+        },
+        "load_flag_ms": {
+          "default": 50.0,
+          "description": "load_duration above this flags model_load_in_request",
+          "minimum": 0,
+          "title": "Load Flag Ms",
+          "type": "number"
+        },
+        "model_factor": {
+          "description": "factor whose levels are model artifacts",
+          "pattern": "^[a-z][a-z0-9_]{0,47}$",
+          "title": "Model Factor",
+          "type": "string"
+        },
+        "models": {
+          "additionalProperties": {
+            "$ref": "#/$defs/OllamaModel"
+          },
+          "description": "factor level -> artifact",
+          "minProperties": 1,
+          "title": "Models",
+          "type": "object"
+        },
+        "num_ctx": {
+          "default": 2048,
+          "maximum": 131072,
+          "minimum": 256,
+          "title": "Num Ctx",
+          "type": "integer"
+        },
+        "read_timeout_s": {
+          "default": 60.0,
+          "description": "max silence between stream bytes before timeout",
+          "exclusiveMinimum": 0,
+          "title": "Read Timeout S",
+          "type": "number"
+        },
+        "seed": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "temperature": {
+          "default": 0.0,
+          "maximum": 2,
+          "minimum": 0,
+          "title": "Temperature",
+          "type": "number"
+        }
+      },
+      "required": [
+        "model_factor",
+        "models"
+      ],
+      "title": "OllamaOptions",
+      "type": "object"
+    },
     "Privacy": {
       "additionalProperties": false,
       "properties": {
@@ -592,6 +722,12 @@
     "WorkloadTemplate": {
       "additionalProperties": false,
       "properties": {
+        "cache_bust_nonce": {
+          "default": true,
+          "description": "prefix each attempt's prompt with a unique nonce so a serving stack's prefix cache cannot be reused across attempts (cache state remains unverified)",
+          "title": "Cache Bust Nonce",
+          "type": "boolean"
+        },
         "length_bins": {
           "description": "nominal input tokens per bin",
           "items": {

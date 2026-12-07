@@ -27,10 +27,10 @@ Build an authorized, local-first benchmark laboratory for testing whether observ
 `pytest` passes offline; install instructions work; fake adapter produces reproducible event traces; protocol schema rejects infeasible/over-budget/invalid proposals; feature allowlist passes leakage tests; grouped splits preserve isolation; report explicitly labels synthetic data; budget/cancel/resume tested; CLI smoke demo produces a trace manifest and report without API keys, GPU, internet, or paid calls. See detailed phase acceptance criteria in the build document. Never represent this PR as proof of the research hypothesis.
 
 ## Repository state and working commands (added at M0)
-Status: **M0 implemented** (offline synthetic scaffold). M1+ not started. See
-`docs/decisions/0001-m0-gap-analysis-and-architecture.md` for decisions, the phased
-checklist and every departure from the spec; `docs/protocols/phase0_local_proposal.md`
-is a proposal awaiting user approval, not an approved protocol.
+Status: **M0 + M1 implemented** (offline scaffold; local Ollama adapter). No real stack
+has been measured. Decisions/departures: `docs/decisions/0001-*.md` (M0) and
+`docs/decisions/0002-*.md` (M1). `docs/protocols/phase0_local.yaml` is unpinned and
+unapproved: never run `chronotrace approve` on the user's behalf — approval is theirs.
 
 ```bash
 uv sync --locked                 # Python 3.12 (3.11-3.13 supported)
@@ -47,4 +47,7 @@ Invariants enforced by tests (do not weaken them to make a change pass):
   uncommitted tail. Resume must reproduce the uninterrupted run byte-for-byte (virtual clock).
 - Non-`fake` adapters require `review.approval_hash == protocol.content_hash()`.
 - Sealed `confirm` split is never loaded by `eligible_attempts`.
-- Every synthetic report carries the watermark at top and bottom.
+- Every synthetic report carries the watermark at top and bottom (stub-served runs too).
+- Ollama adapter: loopback only, `trust_env=False`, no redirects, digests pinned; a real
+  stack is never timed with the virtual clock; resume refuses a changed stack.
+- Chunk gaps stay chunk gaps even when B1 `eval_count` equals the answer-event count.

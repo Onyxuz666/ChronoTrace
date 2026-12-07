@@ -83,7 +83,14 @@ def default_adapter(protocol: Protocol) -> Adapter:
         from chronotrace.adapters.fake import FakeStreamAdapter
 
         return FakeStreamAdapter(protocol.factors, protocol.execution.fake)
-    raise ExecutionRefused(f"adapter {protocol.execution.adapter.value} not available in M0")
+    if protocol.execution.adapter == AdapterId.ollama:
+        from chronotrace.adapters.ollama import AdapterRefused, OllamaAdapter
+
+        try:
+            return OllamaAdapter(protocol)
+        except AdapterRefused as e:
+            raise ExecutionRefused(str(e)) from None
+    raise ExecutionRefused(f"adapter {protocol.execution.adapter.value} not available")
 
 
 def init_run(protocol: Protocol, out_root: Path, run_id: str | None = None) -> Path:
@@ -160,6 +167,28 @@ def execute(
     caps = adapter.capabilities()
     if caps.network not in ("none", "loopback"):
         raise ExecutionRefused("adapter requests non-loopback network")
+    if caps.network != "none" and clock_mode != "real":
+        raise ExecutionRefused("a real serving stack must be timed with the real clock")
+
+    # Environment / artifact verification. Resuming against a changed stack is refused.
+    prepare = getattr(adapter, "prepare", None)
+    if prepare is not None:
+        try:
+            env = prepare()
+        except Exception as e:  # adapter-specific refusal (unreachable, digest mismatch...)
+            adapter.close()
+            raise ExecutionRefused(f"adapter prepare failed: {e}") from None
+        if "environment" not in manifest:
+            manifest["environment"] = env
+            if env.get("synthetic"):
+                manifest["synthetic"] = True
+                manifest["data_label"] = "SYNTHETIC - stub server; not a measurement of any AI system"
+        elif manifest["environment"].get("artifacts") != env.get("artifacts"):
+            adapter.close()
+            raise ExecutionRefused(
+                "serving stack or model artifacts changed since this run started; "
+                "start a new run instead of resuming"
+            )
 
     # Crash recovery: drop partial trailing lines and events of uncommitted attempts.
     recovery = _recover(run_dir)
@@ -193,7 +222,10 @@ def execute(
         if row["attempt_key"] in done:
             continue
         if current_block is not None and row["block"] != current_block:
+            _snapshot(adapter, manifest, current_block, "block_end")
             _commit_manifest(run_dir, manifest, guard, "running")
+        if row["block"] != current_block:
+            _snapshot(adapter, manifest, row["block"], "block_start")
         current_block = row["block"]
         while True:
             if (run_dir / runio.CANCEL).exists():
@@ -248,6 +280,8 @@ def execute(
         if status != "complete":
             break
 
+    if current_block is not None:
+        _snapshot(adapter, manifest, current_block, "session_end")
     session["ended_utc"] = utc_now()
     session["attempts_written"] = written
     session["outcome"] = f"{status}: {reason}"
@@ -355,6 +389,7 @@ def _run_attempt(protocol, run_id, row, attempt_no, adapter, clock, timeout_ns, 
             "prompt_eval_count": stats.prompt_eval_count,
             "eval_count": stats.eval_count,
             "eval_duration_ns": stats.eval_duration_ns,
+            **{k: v for k, v in stats.extra.items() if k != "qa_flags"},
         },
         "tokens_charged": reported or 0,
         "clock_domain": clock.domain,
@@ -362,6 +397,8 @@ def _run_attempt(protocol, run_id, row, attempt_no, adapter, clock, timeout_ns, 
     }
     if stats and stats.eval_count is not None and tpe and stats.eval_count != content_tokens:
         record["qa_flags"].append("token_count_mismatch")
+    if stats:
+        record["qa_flags"].extend(stats.extra.get("qa_flags", []))
     return record, events
 
 
@@ -387,6 +424,13 @@ def _recover(run_dir: Path) -> dict:
             "uncommitted_events_dropped": orphans,
         }
     return {}
+
+
+def _snapshot(adapter, manifest: dict, block: int, when: str) -> None:
+    snap = getattr(adapter, "resource_snapshot", None)
+    data = snap() if snap else None
+    if data:
+        manifest.setdefault("resources", []).append({"block": block, "when": when, "utc": utc_now(), **data})
 
 
 def _commit_manifest(run_dir: Path, manifest: dict, guard: BudgetGuard, status: str) -> None:

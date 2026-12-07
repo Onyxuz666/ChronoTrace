@@ -55,7 +55,7 @@ preserved or reconciled; the handover documents were copied in verbatim
 |---|---|---|---|
 | D1 | `stream() -> AsyncIterator` | sync iterator, concurrency 1 | determinism first; async with load factor (M3) |
 | D2 | background bounded writer | per-attempt in-memory buffer flushed after the attempt; `max_events_per_attempt` overflow → error status | equivalent guarantee at concurrency 1; revisit with async |
-| D3 | deadline/timeout boundary | deadline checked on event arrival (post hoc) | a truly stalled real stream would block; **M1 must add an HTTP read timeout** |
+| D3 | deadline/timeout boundary | deadline checked on event arrival (post hoc) | **resolved in M1** for Ollama via HTTP read timeout; still post hoc for the fake adapter |
 | D4 | sealed confirmation data | logically sealed (loader refuses `confirm`), same files | move to a separate `sealed/` store before any confirmatory run |
 | D5 | Polars/pyarrow/DuckDB, hypothesis | JSONL only; no property-based tests | add when data volume / test surface justify |
 | D6 | prompt families with paraphrase descendants | one family = one prompt seed | needed for H4 prompt-shift work (M3) |
@@ -86,7 +86,7 @@ preserved or reconciled; the handover documents were copied in verbatim
 - [x] **M0** schemas, validator + gold suite, planner, splits, fake adapter, runner
       (budget/cancel/resume/recovery), features + leakage audit, grouped analysis +
       controls, reports, CLI smoke, 85 offline tests, ruff clean.
-- [ ] **M1** Ollama adapter (B0 NDJSON events + B1 `eval_count`/`eval_duration`), HTTP read
+- [x] **M1** (see 0002) Ollama adapter (B0 NDJSON events + B1 `eval_count`/`eval_duration`), HTTP read
       timeout (D3), loopback enforcement in the HTTP client, opt-in `live` tests,
       environment manifest (Ollama version, model digests, GPU/driver, OS/WSL path),
       `calibrate` on the target host → **Phase 0 only after approval**

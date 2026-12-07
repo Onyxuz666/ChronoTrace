@@ -5,9 +5,11 @@ systems, plus (later) a constrained benchmark architect. The research and build
 specification is [`RESEARCH_AND_BUILD.md`](RESEARCH_AND_BUILD.md); engineering rules are
 in [`CLAUDE.md`](CLAUDE.md).
 
-> **Status: milestone M0 — offline synthetic scaffold.** Nothing here has measured a
-> real AI system. All bundled results come from a fake adapter with *planted* effects
-> and are evidence about the pipeline only, never about the research hypotheses.
+> **Status: M0 (offline synthetic scaffold) + M1 (local Ollama adapter) implemented.**
+> Nothing here has measured a real AI system yet. All bundled results come from a fake
+> adapter or a loopback stub server with *planted* behaviour and are evidence about the
+> pipeline only. Phase 0 (first real local measurement) awaits the user's approval:
+> see [`docs/protocols/phase0_local_proposal.md`](docs/protocols/phase0_local_proposal.md).
 
 ## What M0 does
 
@@ -28,6 +30,15 @@ in [`CLAUDE.md`](CLAUDE.md).
   accuracy, macro F1, Brier, confusion), cluster bootstrap only with ≥5 groups,
   label-permutation and gap-order-shuffle controls, exploratory leave-one-block-out.
 - JSON + Markdown reports with hashes, denominators, limitations and a SYNTHETIC watermark.
+
+## What M1 adds
+
+- Local Ollama adapter (loopback only, proxies ignored, read timeouts, digest-pinned
+  artifacts), B1 server aggregates beside B0 events, environment/GPU manifest, refusal to
+  resume against a changed stack, split-plot ordering so model loads stay out of timing,
+  synthetic copy-task prompts with compliance scoring, G0 diagnostics in reports.
+- `inventory`, `pin`, `approve` (human, interactive) and `calibrate --loopback` commands;
+  a bundled Ollama-compatible stub server for offline tests; opt-in `live` tests.
 
 ## Install and run (no API keys, GPU, internet or spend needed)
 
@@ -51,6 +62,16 @@ uv run chronotrace resume data/runs/<run-id>              # after a pause/stop
 uv run chronotrace calibrate                              # host clock + replay error
 ```
 
+Real local stack (only after `pin` + your own `approve`):
+
+```bash
+uv run chronotrace inventory docs/protocols/phase0_local.yaml
+uv run chronotrace pin docs/protocols/phase0_local.yaml
+uv run chronotrace approve docs/protocols/phase0_local.yaml
+uv run chronotrace run docs/protocols/phase0_local.yaml --adapter ollama
+CHRONOTRACE_LIVE_MODEL=llama3.2:1b uv run pytest -m live -o addopts=""   # opt-in checks
+```
+
 Exit codes: `0` ok, `1` invalid/failed audit, `2` execution refused, `3` run paused/stopped.
 
 ## Layout
@@ -61,7 +82,7 @@ schemas/            exported JSON Schemas (protocol, event, attempt, manifest)
 src/chronotrace/    protocol/ design/ adapters/ capture/ features/ analysis/ storage/ cli.py
 tests/              unit/ integration/ science/   (offline; network calls fail the tests)
 docs/decisions/     gap analysis, architecture decisions, phased checklist, departures
-docs/protocols/     Phase 0 local proposal (awaiting approval)
+docs/protocols/     Phase 0 protocol YAML + proposal/runbook (awaiting approval)
 data/               gitignored run outputs
 ```
 

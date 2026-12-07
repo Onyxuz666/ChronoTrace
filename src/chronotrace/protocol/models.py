@@ -133,6 +133,11 @@ class WorkloadTemplate(Strict):
     prompts_per_bin: int = Field(ge=1, le=64)
     max_output_tokens: int = Field(ge=1, le=4096)
     template_overhead_tokens: int = Field(default=32, ge=0)
+    cache_bust_nonce: bool = Field(
+        default=True,
+        description="prefix each attempt's prompt with a unique nonce so a serving stack's "
+        "prefix cache cannot be reused across attempts (cache state remains unverified)",
+    )
 
     @field_validator("length_bins")
     @classmethod
@@ -148,6 +153,12 @@ class Design(Strict):
     blocks: int = Field(ge=1, le=64)
     repeats: int = Field(ge=1, le=64)
     warmup_requests_per_block: int = Field(default=0, ge=0, le=16)
+    whole_plot_factor: str | None = Field(
+        default=None,
+        description="split-plot ordering: within each block, levels of this factor are visited "
+        "in a seeded random order as contiguous sub-blocks, each preceded by its own warm-ups "
+        "(use for factors that are expensive to switch, e.g. loading a model)",
+    )
 
 
 class Splits(Strict):
@@ -216,12 +227,40 @@ class FakeAdapterOptions(Strict):
     fault_rate: float = Field(default=0.0, ge=0, le=1)
 
 
+SHA256_HEX = r"^[0-9a-f]{64}$"
+
+
+class OllamaModel(Strict):
+    tag: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:/\-]{0,127}$")
+    digest: str | None = Field(
+        default=None, pattern=SHA256_HEX, description="pinned from /api/tags by `chronotrace pin`"
+    )
+
+
+class OllamaOptions(Strict):
+    base_url: str = "http://127.0.0.1:11434"
+    model_factor: str = Field(pattern=IDENT, description="factor whose levels are model artifacts")
+    models: dict[str, OllamaModel] = Field(min_length=1, description="factor level -> artifact")
+    temperature: float = Field(default=0.0, ge=0, le=2)
+    seed: int = Field(default=0, ge=0)
+    num_ctx: int = Field(default=2048, ge=256, le=131072)
+    keep_alive: str = Field(default="10m", pattern=r"^-?[0-9]+[smh]?$")
+    connect_timeout_s: float = Field(default=10.0, gt=0)
+    read_timeout_s: float = Field(
+        default=60.0, gt=0, description="max silence between stream bytes before timeout"
+    )
+    load_flag_ms: float = Field(
+        default=50.0, ge=0, description="load_duration above this flags model_load_in_request"
+    )
+
+
 class Execution(Strict):
     adapter: AdapterId = AdapterId.fake
     observation_boundary: ObservationBoundary = ObservationBoundary.client_event
     request_timeout_s: float = Field(default=60.0, gt=0)
     max_events_per_attempt: int = Field(default=100_000, ge=8)
     fake: FakeAdapterOptions = Field(default_factory=FakeAdapterOptions)
+    ollama: OllamaOptions | None = None
 
 
 class Review(Strict):

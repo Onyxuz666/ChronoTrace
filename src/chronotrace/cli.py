@@ -95,7 +95,7 @@ def run(
     out: Path = typer.Option(DEFAULT_OUT),
     run_id: str = typer.Option(None),
     adapter: str = typer.Option("fake", help="must match protocol; only 'fake' in M0"),
-    clock: str = typer.Option("virtual", help="virtual (deterministic) | real"),
+    clock: str = typer.Option("auto", help="auto | virtual (deterministic, fake only) | real"),
     stop_after: int = typer.Option(None, help="pause after N attempts (resume later)"),
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -110,7 +110,7 @@ def run(
         raise typer.Exit(2)
     try:
         run_dir = init_run(p, out, run_id)
-        res = execute(run_dir, clock_mode=clock, stop_after=stop_after)
+        res = execute(run_dir, clock_mode=_clock(clock, run_dir), stop_after=stop_after)
     except ExecutionRefused as e:
         typer.echo(f"refused: {e}", err=True)
         raise typer.Exit(2) from None
@@ -128,7 +128,7 @@ def run(
 @app.command()
 def resume(
     run_dir: Path,
-    clock: str = typer.Option("virtual"),
+    clock: str = typer.Option("auto"),
     stop_after: int = typer.Option(None),
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -138,7 +138,7 @@ def resume(
 
     (run_dir / runio.CANCEL).unlink(missing_ok=True)
     try:
-        res = execute(run_dir, clock_mode=clock, stop_after=stop_after)
+        res = execute(run_dir, clock_mode=_clock(clock, run_dir), stop_after=stop_after)
     except ExecutionRefused as e:
         typer.echo(f"refused: {e}", err=True)
         raise typer.Exit(2) from None
@@ -234,11 +234,151 @@ def export_schemas(out: Path = typer.Option(Path("schemas"))) -> None:
 
 
 @app.command()
-def calibrate(n_replay: int = typer.Option(50), gap_ms: float = typer.Option(5.0)) -> None:
-    """Measure clock resolution/overhead and real-sleep replay error on this host."""
-    from chronotrace.capture.calibrate import replay_error
+def calibrate(
+    n_replay: int = typer.Option(50),
+    gap_ms: float = typer.Option(5.0),
+    loopback: bool = typer.Option(False, help="also run the loopback HTTP stub check"),
+    repeats: int = typer.Option(5),
+    out: Path = typer.Option(None, help="also save the JSON here"),
+) -> None:
+    """Measure clock resolution/overhead, real-sleep replay error and (with --loopback)
+    end-to-end HTTP stream timestamping latency on this host."""
+    from chronotrace.capture.calibrate import loopback_latency, replay_error
 
-    _emit(replay_error(n_replay, gap_ms), True)
+    res = replay_error(n_replay, gap_ms)
+    if loopback:
+        res["loopback"] = loopback_latency(max(n_replay, 20), gap_ms, repeats)["loopback"]
+    if out:
+        out.write_text(json.dumps(res, indent=2, sort_keys=True))
+    _emit(res, True)
+
+
+def _clock(mode: str, run_dir: Path) -> str:
+    if mode != "auto":
+        return mode
+    from chronotrace.storage import runio
+
+    adapter = runio.read_json(Path(run_dir) / runio.MANIFEST)["adapter"]
+    return "virtual" if adapter == "fake" else "real"
+
+
+def _ollama_from(config: Path):
+    from chronotrace.adapters.ollama import AdapterRefused, OllamaAdapter
+
+    p = Protocol.model_validate(_load(config))
+    if p.execution.ollama is None:
+        raise typer.BadParameter("protocol has no execution.ollama section")
+    try:
+        return p, OllamaAdapter(p)
+    except AdapterRefused as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2) from None
+
+
+@app.command()
+def inventory(config: Path) -> None:
+    """List the local Ollama server's version, models and digests, plus host/GPU info."""
+    from chronotrace.adapters.env import gpu_snapshot, host_info
+    from chronotrace.adapters.ollama import AdapterRefused
+
+    _, ad = _ollama_from(config)
+    try:
+        inv = ad.inventory()
+    except AdapterRefused as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2) from None
+    finally:
+        ad.close()
+    _emit({**inv, "host": host_info(), "gpu": gpu_snapshot()}, True)
+
+
+def _write_protocol(config: Path, data: dict) -> None:
+    backup = config.with_name(config.name + ".bak")
+    backup.write_text(config.read_text(encoding="utf-8"), encoding="utf-8")
+    config.write_text(
+        "# Written by chronotrace (pin/approve). Previous version: "
+        f"{backup.name}\n" + yaml.safe_dump(data, sort_keys=False, width=100),
+        encoding="utf-8",
+    )
+
+
+@app.command()
+def pin(config: Path) -> None:
+    """Record the exact digest of every mapped model from the local Ollama server.
+    Changing digests changes the protocol hash, so any earlier approval lapses."""
+    from chronotrace.adapters.ollama import AdapterRefused
+
+    _, ad = _ollama_from(config)
+    try:
+        inv = ad.inventory()
+    except AdapterRefused as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2) from None
+    finally:
+        ad.close()
+    data = _load(config)
+    missing = []
+    for level, spec in data["execution"]["ollama"]["models"].items():
+        found = inv["models"].get(spec["tag"])
+        if found is None or not found.get("digest"):
+            missing.append(spec["tag"])
+            continue
+        old = spec.get("digest")
+        spec["digest"] = found["digest"]
+        typer.echo(
+            f"{level}: {spec['tag']} -> {found['digest']}"
+            + ("" if old in (None, found["digest"]) else f" (was {old})")
+        )
+    if missing:
+        typer.echo(f"not on this server (run `ollama pull`): {missing}", err=True)
+        raise typer.Exit(1)
+    data.setdefault("review", {})
+    data["review"].update({"decision": "pending", "approval_hash": None})
+    _write_protocol(config, data)
+    typer.echo(f"pinned; Ollama {inv['ollama_version']}. Next: chronotrace approve {config}")
+
+
+@app.command()
+def approve(config: Path) -> None:
+    """Human approval of this exact protocol version (binds to its content hash).
+    Interactive by design: an automated agent must not run this on the user's behalf."""
+    from chronotrace.protocol.budget import estimate
+    from chronotrace.protocol.validate import validate as _validate
+
+    p = Protocol.model_validate(_load(config))
+    res = _validate(p)
+    if res.status.value not in ("ready_for_review", "approved"):
+        for i in res.issues:
+            typer.echo(f"  [{i.severity}] {i.code}: {i.message}")
+        typer.echo(f"cannot approve: status {res.status.value}", err=True)
+        raise typer.Exit(1)
+    est = estimate(p)
+    typer.echo(f"protocol   {p.protocol_id}\nhash       {res.protocol_hash}")
+    typer.echo(f"adapter    {p.execution.adapter.value}  boundary {p.execution.observation_boundary.value}")
+    if p.execution.ollama:
+        typer.echo(f"server     {p.execution.ollama.base_url}")
+        for lvl, m in p.execution.ollama.models.items():
+            typer.echo(f"model      {lvl}: {m.tag} @ {m.digest}")
+    typer.echo(
+        f"requests   {est['total_planned_attempts']} ({est['measured_attempts']} measured + "
+        f"{est['warmup_attempts']} warm-up); caps: {p.budget.max_requests} requests, "
+        f"{p.budget.max_tokens} tokens, {p.budget.max_wall_seconds:.0f}s, paid ${p.budget.paid_cap_usd:.2f}"
+    )
+    for i in res.issues:
+        typer.echo(f"  [{i.severity}] {i.code}: {i.message}")
+    phrase = f"approve {res.protocol_hash[:8]}"
+    answer = typer.prompt(f'Type "{phrase}" to approve this exact version (anything else aborts)')
+    if answer.strip() != phrase:
+        typer.echo("not approved")
+        raise typer.Exit(1)
+    data = _load(config)
+    data["review"] = {
+        "decision": "approved",
+        "approval_hash": res.protocol_hash,
+        "issues": [f"acknowledged:{i.code}" for i in res.issues],
+    }
+    _write_protocol(config, data)
+    typer.echo(f"approved {res.protocol_hash}. Next: chronotrace run {config} --adapter ollama")
 
 
 if __name__ == "__main__":

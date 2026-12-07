@@ -1,80 +1,102 @@
-# Phase 0 — local instrument validation: proposal for approval
+# Phase 0 — local instrument validation: proposal and runbook
 
-Status: **PROPOSED, not approved.** Requires M1 (Ollama adapter) to be implemented and
-merged first. Nothing in this document has been run. No science claim follows from
-Phase 0 under any outcome; it decides only whether the instrument is fit for Phase 1.
-
-## Purpose
-
-Establish that ChronoTrace records client-boundary (B0) stream events and server
-aggregates (B1) from a local Ollama server completely, monotonically and with measured
-observer overhead — gate G0 in `RESEARCH_AND_BUILD.md` §9.
+Status: **PROPOSED, not approved.** Protocol file: `docs/protocols/phase0_local.yaml`.
+Its only validation blockers are the two unpinned model digests, which are filled on the
+target machine by `chronotrace pin`. Approval is then the user's act (`chronotrace
+approve`) and binds to that exact file. Phase 0 decides only whether the instrument is
+fit for Phase 1; no scientific claim follows from it under any outcome.
 
 ## Scope and authorization
 
-- Host: the user's own machine only. Loopback (`127.0.0.1:11434`) only; the adapter
-  refuses any other host. No packet capture, no third-party services, no human data.
-- Cost: local compute only; paid spend cap 0.
-- Content: synthetic neutral prompts generated from a fixed seed; generated text is not
-  retained (hash only).
+- The user's own machine only; loopback `127.0.0.1:11434`. The adapter refuses any other
+  host and ignores proxy settings. No packet capture, no third-party services, no human data.
+- Cost: local compute only; paid cap $0. Prompts are synthetic word lists; generated
+  text is not stored (a match fraction against the expected words is).
 
-## Fixed environment (recorded in the manifest, not varied)
+## Design (as encoded in the YAML)
 
-One OS path (Windows-native **or** WSL2 — choose one and keep it), one Ollama version,
-GPU offload settings, context length, temperature 0, fixed sampling seed, `keep_alive`
-policy, power plan plugged in. Record Ollama version, model digests (`ollama show`),
-GPU/driver, RAM, OS build.
-
-## Design
-
-| Factor | Levels |
+| Item | Value |
 |---|---|
-| model artifact (target, plumbing only) | 2 small quantized instruct models, e.g. a ~1B and a ~1.5–3B Q4 GGUF — exact names, digests and licences chosen on the machine |
-| input length bin | ~64 and ~256 tokens |
-| prompts per bin | 1 |
-| repeats | 2 |
-| blocks | 4 (≥2 sessions on different days if practical) |
-| warm-up | 1 per block, excluded |
+| Models (target factor, plumbing only) | `llama3.2:1b`, `qwen2.5:1.5b` (Ollama library defaults; exact quantization and digest recorded by `pin`) |
+| Length bins | ~64 and ~256 nominal input tokens (measured: `prompt_eval_count`) |
+| Prompts per bin / repeats / blocks | 1 / 2 / 4 |
+| Ordering | split plot: per block, models in random order as contiguous sub-blocks, 1 warm-up each |
+| Requests | **32 measured + 8 warm-up = 40** |
+| Output cap | 128 tokens (`num_predict`), temperature 0, seed 0, `num_ctx` 2048, `keep_alive` 10m |
+| Timeouts | read (silence) 90 s; whole request 180 s; 1 retry max |
+| Caps | 50 requests, 40 000 tokens, 2 wall-hours |
+| Exclusion rule | attempts with `load_duration` > 50 ms are flagged and excluded from timing analysis (counted) |
 
-2 × 2 × 1 × 2 × 4 = **32 measured + 4 warm-up = 36 requests** (within the spec's 20–40).
-Max output 128 tokens; request timeout 120 s; max 1 retry; caps: 50 requests,
-40 000 tokens, 2 wall-hours. Expected wall time is unknown until measured; at an
-assumed 10 s/request ≈ 6 minutes plus model loads.
+Model licences: Llama 3.2 is under the Llama 3.2 Community License; Qwen2.5-1.5B is
+Apache-2.0. Both are fine for private local measurement; check terms before publishing data.
 
-## Pre-run (no model calls)
+## G0 pass criteria (fix before running; do not change after seeing data)
 
-1. `chronotrace calibrate` ×5 on the host: clock resolution, call overhead, real-sleep
-   replay error distribution.
-2. Fake-adapter replay with real sleeps through the full runner: observed vs emitted
-   gaps; this sets the G0 replay-error tolerance.
+1. ≥99% of planned measured attempts complete with schema-valid records; every failure
+   has a status and is in the report denominators.
+2. Audit ok: zero negative within-attempt deltas, zero sequence gaps, zero orphan events,
+   checksums match.
+3. Chunk semantics measured: report the fraction of attempts where B1 `eval_count`
+   equals the number of answer events. Whatever it is, gaps stay labelled inter-chunk.
+4. B1 vs B0: report the distribution of client first→last span minus server
+   `eval_duration` (descriptive only).
+5. Instrument overhead: `calibrate --loopback` on the same machine — median
+   flush-to-stamp latency < 1 ms and instrumented vs bare read within 0.5 ms. (A 5%
+   overhead criterion is not computable without a ground-truth uninstrumented Ollama
+   timing; this is the measurable substitute.)
+6. Drift: per-block GPU snapshots and per-block median TTFC/gap reported; any monotone
+   trend is flagged, not corrected.
+7. Copy compliance reported per model (noncompliance is an outcome, not a failure).
 
-## Measurements and G0 pass criteria (proposed; fix before running)
+Explicitly not concluded: whether the models are distinguishable. Analysis tables are
+produced only to exercise the pipeline; 8 test requests support no such claim.
 
-1. ≥99% of planned measured attempts produce complete, schema-valid records; every
-   failure has a status and is reported.
-2. Zero negative within-attempt deltas; zero seq gaps; zero orphan events.
-3. Chunk semantics: compare B1 `eval_count` with the number of B0 content events per
-   request. If not 1:1 for every request, label chunk multiplicity **unknown** and
-   forbid any per-token interpretation (expected, but must be measured, not assumed).
-4. B1 `eval_duration` vs B0 first→last content span: report the distribution of the
-   difference (transport + buffering); no pass threshold, descriptive only.
-5. Observer overhead: median added latency of instrumented vs bare streaming reads in
-   controlled local replay < 5% (spec example threshold), else report and fix.
-6. Thermal/drift: report per-block median TTFC and gap; flag monotone drift.
+## Runbook (Windows, PowerShell)
 
-## Explicitly not concluded
+Choose Windows-native **or** WSL2 and use it for the whole of Phase 0. Plug the laptop in.
 
-Whether the two models are distinguishable. The report will show the analysis tables
-(watermarked REAL, exploratory) only to exercise the pipeline; with 8 test requests no
-discrimination claim is possible and none will be made.
+1. Install Ollama (ollama.com) and uv (docs.astral.sh/uv). Get this repository branch
+   onto the machine (GitHub → Code → Download ZIP, or git clone).
+2. In a terminal in the repository folder:
 
-## What approval means
+```powershell
+ollama pull llama3.2:1b
+```
 
-Approval is given to the exact protocol hash printed by
-`chronotrace validate docs/protocols/phase0_local.yaml` once M1 exists and the YAML
-names the exact model digests. Any change to the YAML invalidates the approval.
+```powershell
+ollama pull qwen2.5:1.5b
+```
 
-## What the user would need to do (when M1 is ready)
+```powershell
+uv sync --locked
+```
 
-Install Ollama and uv on the machine, pull the two chosen models, and run three
-commands that will be supplied with M1. Everything else is automated.
+```powershell
+uv run pytest
+```
+
+```powershell
+uv run chronotrace calibrate --loopback --out data/calibration.json
+```
+
+```powershell
+uv run chronotrace pin docs/protocols/phase0_local.yaml
+```
+
+```powershell
+uv run chronotrace approve docs/protocols/phase0_local.yaml
+```
+
+```powershell
+uv run chronotrace run docs/protocols/phase0_local.yaml --adapter ollama
+```
+
+3. The run prints its folder (`data/runs/<run-id>`). Then:
+
+```powershell
+uv run chronotrace report data/runs/<run-id>
+```
+
+If interrupted: `uv run chronotrace resume data/runs/<run-id>` (refused if Ollama or a
+model changed in between — start a new run instead). Send back `report.md`,
+`manifest.json` and `data/calibration.json`; nothing else needs to leave the machine.

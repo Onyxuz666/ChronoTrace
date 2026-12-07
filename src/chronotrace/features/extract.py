@@ -144,12 +144,23 @@ def extract(trace: TimingTrace) -> tuple[dict[str, float | None], dict[str, str]
 # ----------------------------------------------------------------- run-level helpers
 
 
+# Predeclared exclusion rules: attempts carrying these QA flags are not timing
+# observations of the warm-serving condition. They are counted, never silently dropped.
+EXCLUSION_FLAGS = ("model_load_in_request",)
+TIMING_CHANNELS = (None, "answer")  # reasoning-channel events are a separate stream
+
+
 def eligible_attempts(run_dir: Path) -> list[dict]:
-    """Final, successful, non-warmup attempts outside the sealed confirmation split."""
+    """Final, successful, non-warmup attempts outside the sealed confirmation split
+    and not excluded by a predeclared QA rule."""
     return [
         a
         for a in runio.read_jsonl(Path(run_dir) / runio.ATTEMPTS)
-        if a["final"] and a["status"] == "ok" and not a["warmup"] and a["split"] != "confirm"
+        if a["final"]
+        and a["status"] == "ok"
+        and not a["warmup"]
+        and a["split"] != "confirm"
+        and not set(a["qa_flags"]) & set(EXCLUSION_FLAGS)
     ]
 
 
@@ -167,7 +178,11 @@ def build_traces(run_dir: Path) -> dict[str, TimingTrace]:
             continue
         if e["kind"] == "request_start":
             starts[key] = e["t_ns"]
-        elif e["kind"] == "content_chunk" and (e.get("byte_count") or 0) > 0:
+        elif (
+            e["kind"] == "content_chunk"
+            and (e.get("byte_count") or 0) > 0
+            and e.get("content_channel") in TIMING_CHANNELS
+        ):
             content.setdefault(key, []).append(e["t_ns"])
             tc = e.get("token_count")
             tokens[key] = None if tc is None or tokens.get(key, 0) is None else tokens.get(key, 0) + tc
@@ -177,9 +192,19 @@ def build_traces(run_dir: Path) -> dict[str, TimingTrace]:
             t_start_ns=starts[key],
             content_t_ns=tuple(content.get(key, ())),
             input_len_nominal=a["length_bin"],
-            output_tokens=tokens.get(key) if a.get("content_tokens_from_events") is not None else None,
+            output_tokens=_output_tokens(a, tokens.get(key)),
         )
     return out
+
+
+def _output_tokens(attempt: dict, from_events: int | None) -> int | None:
+    """Output length covariate: verified per-event token counts if available, else the
+    server's aggregate (B1) eval_count. Never inferred from the number of chunks."""
+    if attempt.get("content_tokens_from_events") is not None:
+        return from_events
+    stats = attempt.get("server_stats") or {}
+    ec = stats.get("eval_count")
+    return ec if isinstance(ec, int) else None
 
 
 def featurize_run(run_dir: Path) -> list[dict]:

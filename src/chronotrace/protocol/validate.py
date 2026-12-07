@@ -25,7 +25,11 @@ from chronotrace.protocol.models import (
 )
 
 # Adapters implemented in this milestone and the boundaries they can observe.
-IMPLEMENTED_ADAPTERS = {AdapterId.fake: {ObservationBoundary.client_event}}
+IMPLEMENTED_ADAPTERS = {
+    AdapterId.fake: {ObservationBoundary.client_event},
+    # B0 client events are the timing record; B1 aggregates are captured alongside.
+    AdapterId.ollama: {ObservationBoundary.client_event},
+}
 TIMING_SETS = {FeatureSet.T0, FeatureSet.T1, FeatureSet.T2, FeatureSet.T3, FeatureSet.X2}
 
 SEVERITY_ORDER = ["blocker", "not_identifiable", "needs_evidence", "warning"]
@@ -260,7 +264,7 @@ def validate(p: Protocol) -> ValidationResult:  # noqa: C901 - flat list of chec
     # 5. boundary / feature compatibility -------------------------------------------
     ex = p.execution
     if ex.adapter not in IMPLEMENTED_ADAPTERS:
-        add("adapter_unavailable", "blocker", f"adapter {ex.adapter.value!r} not implemented in M0")
+        add("adapter_unavailable", "blocker", f"adapter {ex.adapter.value!r} not implemented")
     elif ex.observation_boundary not in IMPLEMENTED_ADAPTERS[ex.adapter]:
         add(
             "boundary_unsupported",
@@ -280,6 +284,14 @@ def validate(p: Protocol) -> ValidationResult:  # noqa: C901 - flat list of chec
             add("baseline_is_timing", "blocker", f"{m.id}: baseline must be P0 or P1")
         if not (set(m.feature_sets) & TIMING_SETS):
             add("no_timing_features", "blocker", f"{m.id}: no timing feature set requested")
+
+    wpf = p.design.whole_plot_factor
+    if wpf is not None:
+        f = p.factor(wpf)
+        if f is None:
+            add("whole_plot_unknown", "blocker", f"design.whole_plot_factor {wpf!r} is not a factor")
+    if ex.adapter == AdapterId.ollama:
+        _check_ollama(p, add)
 
     # 6. authorization / privacy ----------------------------------------------------
     for h in p.privacy.allowed_hosts:
@@ -301,6 +313,66 @@ def validate(p: Protocol) -> ValidationResult:  # noqa: C901 - flat list of chec
             add("source_unverified", "warning", f"source {src.title!r} marked unverified")
 
     return _finish(p, issues, est)
+
+
+def _check_ollama(p: Protocol, add) -> None:
+    o = p.execution.ollama
+    if o is None:
+        add("ollama_options_missing", "blocker", "execution.ollama is required for adapter=ollama")
+        return
+    from urllib.parse import urlparse
+
+    host = urlparse(o.base_url).hostname or ""
+    if urlparse(o.base_url).scheme not in ("http", "https") or not _is_loopback(host):
+        add("non_loopback_host", "blocker", f"ollama base_url {o.base_url!r} is not loopback")
+    elif host not in p.privacy.allowed_hosts:
+        add("host_not_allowed", "blocker", f"ollama host {host!r} not in privacy.allowed_hosts")
+    mf = p.factor(o.model_factor)
+    if mf is None:
+        add("model_factor_unknown", "blocker", f"model_factor {o.model_factor!r} is not a factor")
+        return
+    if set(o.models) != set(mf.levels):
+        add(
+            "model_map_mismatch",
+            "blocker",
+            f"execution.ollama.models keys {sorted(o.models)} must equal {mf.id} levels {mf.levels}",
+        )
+    for f in p.factors:
+        if f.id != mf.id and len(f.levels) > 1:
+            add(
+                "factor_unrealizable",
+                "blocker",
+                f"the ollama adapter can only realize {mf.id}; factor {f.id} has "
+                f"{len(f.levels)} levels whose labels would not come from a deployment manifest",
+                "Fix the factor at one level, or implement an adapter that realizes it.",
+            )
+    for level, m in o.models.items():
+        if m.digest is None:
+            add(
+                "model_digest_unpinned",
+                "blocker",
+                f"model {m.tag!r} (level {level}) has no pinned digest",
+                "Run `chronotrace pin <protocol>` against the local Ollama server.",
+            )
+    tags = [m.tag for m in o.models.values()]
+    digests = [m.digest for m in o.models.values() if m.digest]
+    if len(set(tags)) < len(tags) or len(set(digests)) < len(digests):
+        add(
+            "same_artifact_multiple_levels",
+            "warning",
+            "two levels map to the same artifact: any discrimination between them is spurious "
+            "(valid only as a deliberate null control)",
+        )
+    if len(mf.levels) > 1 and p.design.whole_plot_factor != mf.id:
+        add(
+            "model_switch_interleaved",
+            "warning",
+            "models are interleaved within blocks; model loads will contaminate time-to-first-"
+            "content (affected attempts are flagged and excluded)",
+            f"Set design.whole_plot_factor: {mf.id}",
+        )
+    if p.design.warmup_requests_per_block == 0:
+        add("no_warmup", "warning", "no warm-up requests; first requests include model load")
 
 
 def _finish(p: Protocol, issues: list[Issue], est: dict | None) -> ValidationResult:

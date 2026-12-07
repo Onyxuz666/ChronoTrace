@@ -29,7 +29,7 @@ FLAWED = [
     ("concurrency", {"budget.max_concurrency": 4}, "invalid", "concurrency_unsupported"),
     ("remote_host", {"privacy.allowed_hosts": ["api.example.com"]}, "invalid", "non_loopback_host"),
     ("human_data", {"privacy.human_data_allowed": True}, "invalid", "human_data"),
-    ("ollama_in_m0", {"execution.adapter": "ollama"}, "invalid", "adapter_unavailable"),
+    ("ollama_without_options", {"execution.adapter": "ollama"}, "invalid", "ollama_options_missing"),
     ("b2_on_fake", {"execution.observation_boundary": "server_event"}, "invalid", "boundary_unsupported"),
     ("baseline_is_timing", {"metrics.0.baseline": "T0"}, "invalid", "baseline_is_timing"),
     ("no_timing_sets", {"metrics.0.feature_sets": ["P1"]}, "invalid", "no_timing_features"),

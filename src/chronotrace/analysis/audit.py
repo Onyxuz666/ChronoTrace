@@ -5,8 +5,11 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
+import numpy as np
+
 from chronotrace.design.factorial import cell_key
 from chronotrace.design.split import audit_isolation
+from chronotrace.features.extract import EXCLUSION_FLAGS
 from chronotrace.hashing import sha256_file
 from chronotrace.protocol.models import Protocol
 from chronotrace.storage import runio
@@ -28,6 +31,57 @@ EVENT_KEYS = {
     "source_seq",
     "status",
 }
+
+
+def _summ(x: list[float]) -> dict | None:
+    if not x:
+        return None
+    a = np.asarray(x, dtype=float)
+    return {
+        "n": int(a.size),
+        "median": float(np.median(a)),
+        "p05": float(np.percentile(a, 5)),
+        "p95": float(np.percentile(a, 95)),
+        "min": float(a.min()),
+        "max": float(a.max()),
+    }
+
+
+def b1_vs_b0(attempts: list[dict], by_attempt: dict) -> dict | None:
+    """G0 diagnostics for adapters with server aggregates (descriptive only):
+    agreement of server eval_count with client answer events, and server decode time
+    vs the client-observed first-to-last answer span."""
+    rows = [
+        a
+        for a in attempts
+        if a["status"] == "ok" and (a.get("server_stats") or {}).get("eval_count") is not None
+    ]
+    if not rows:
+        return None
+    agree, diff_ms, ratio = 0, [], []
+    for a in rows:
+        ss = a["server_stats"]
+        evs = sorted(by_attempt.get((a["attempt_key"], a["attempt"]), []), key=lambda e: e["seq"])
+        ans = [
+            e["t_ns"]
+            for e in evs
+            if e["kind"] == "content_chunk"
+            and (e["byte_count"] or 0) > 0
+            and e["content_channel"] in (None, "answer")
+        ]
+        if ss["eval_count"] == len(ans):
+            agree += 1
+        if ss.get("eval_duration_ns") and len(ans) >= 2:
+            span = ans[-1] - ans[0]
+            diff_ms.append((span - ss["eval_duration_ns"]) / 1e6)
+            ratio.append(span / ss["eval_duration_ns"])
+    return {
+        "n_attempts": len(rows),
+        "eval_count_equals_answer_events_frac": agree / len(rows),
+        "client_span_minus_server_eval_ms": _summ(diff_ms),
+        "client_span_over_server_eval_ratio": _summ(ratio),
+        "note": "descriptive; a 1:1 count does not by itself prove one token per event",
+    }
 
 
 def audit_run(run_dir: Path) -> dict:
@@ -95,6 +149,7 @@ def audit_run(run_dir: Path) -> dict:
         problems.extend(f"split: {p}" for p in split_audit["problems"])
 
     measured_final = [a for a in final.values() if not a["warmup"]]
+    b1 = b1_vs_b0(attempts, by_attempt)
     ok = sum(1 for a in measured_final if a["status"] == "ok")
     return {
         "ok": not problems,
@@ -115,5 +170,10 @@ def audit_run(run_dir: Path) -> dict:
         "sealed_confirmation_attempts": sum(1 for a in measured_final if a["split"] == "confirm"),
         "split_audit": split_audit,
         "events": len(events),
+        "excluded_by_rule": {
+            f: sum(1 for a in measured_final if a["status"] == "ok" and f in a["qa_flags"])
+            for f in EXCLUSION_FLAGS
+        },
+        "b1_vs_b0": b1,
         "problems": problems,
     }

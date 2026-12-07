@@ -138,16 +138,27 @@ def cell_key(cell: Cell) -> str:
     return "|".join(f"{k}={cell[k]}" for k in sorted(cell))
 
 
+def whole_plot_levels(protocol: Protocol, valid: list[Cell]) -> list[str | None]:
+    wpf = protocol.design.whole_plot_factor
+    if wpf is None:
+        return [None]
+    f = protocol.factor(wpf)
+    present = {c[wpf] for c in valid}
+    return [lvl for lvl in (f.levels if f else []) if lvl in present]
+
+
 def planned_counts(protocol: Protocol) -> dict[str, int]:
     valid, excluded = enumerate_cells(protocol)
     per_block = len(valid) * len(protocol.prompt_families()) * protocol.design.repeats
     measured = per_block * protocol.design.blocks
-    warmups = protocol.design.warmup_requests_per_block * protocol.design.blocks
+    n_plots = len(whole_plot_levels(protocol, valid)) if valid else 0
+    warmups = protocol.design.warmup_requests_per_block * protocol.design.blocks * n_plots
     return {
         "valid_cells": len(valid),
         "excluded_cells": len(excluded),
         "prompts": len(protocol.prompt_families()),
         "per_block": per_block,
+        "whole_plots_per_block": n_plots,
         "measured_attempts": measured,
         "warmup_attempts": warmups,
         "total_planned_attempts": measured + warmups,
@@ -158,34 +169,45 @@ def build_plan(protocol: Protocol, assign_split) -> list[PlanRow]:
     """Blocked randomized plan. Every block contains every valid cell x prompt x
     repeat exactly once; order within a block is a seeded permutation.
 
+    With ``design.whole_plot_factor`` the block is a split plot: whole-plot levels
+    are visited in seeded random order as contiguous sub-blocks, each with its own
+    warm-ups, and units are randomized within each sub-block.
+
     ``assign_split(block, cell, prompt_family) -> str`` is supplied by
     ``design.split`` so split assignment is fixed before any data exist.
     """
     valid, _ = enumerate_cells(protocol)
     phash = protocol.content_hash()
     fams = protocol.prompt_families()
+    wpf = protocol.design.whole_plot_factor
     rows: list[PlanRow] = []
     order = 0
     for block in range(1, protocol.design.blocks + 1):
         rng = random.Random(stable_int(protocol.design.random_seed, "block", block))
-        units = [
-            (cell, fam, rep)
-            for cell in valid
-            for fam in fams
-            for rep in range(1, protocol.design.repeats + 1)
-        ]
-        rng.shuffle(units)
-        for w in range(protocol.design.warmup_requests_per_block):
-            cell = valid[rng.randrange(len(valid))]
-            fam = fams[rng.randrange(len(fams))]
-            key = sha256_obj([phash, "warmup", block, w])[:20]
-            rows.append(PlanRow(order, key, block, dict(cell), fam, _bin(fam), 0, True, "warmup"))
-            order += 1
-        for cell, fam, rep in units:
-            key = sha256_obj([phash, block, cell_key(cell), fam, rep])[:20]
-            split = assign_split(block, cell, fam)
-            rows.append(PlanRow(order, key, block, dict(cell), fam, _bin(fam), rep, False, split))
-            order += 1
+        plots = whole_plot_levels(protocol, valid)
+        if wpf is not None:
+            rng.shuffle(plots)
+        for wp in plots:
+            plot_cells = valid if wp is None else [c for c in valid if c[wpf] == wp]
+            units = [
+                (cell, fam, rep)
+                for cell in plot_cells
+                for fam in fams
+                for rep in range(1, protocol.design.repeats + 1)
+            ]
+            rng.shuffle(units)
+            for w in range(protocol.design.warmup_requests_per_block):
+                cell = plot_cells[rng.randrange(len(plot_cells))]
+                fam = fams[rng.randrange(len(fams))]
+                parts = [phash, "warmup", block, w] if wp is None else [phash, "warmup", block, wp, w]
+                key = sha256_obj(parts)[:20]
+                rows.append(PlanRow(order, key, block, dict(cell), fam, _bin(fam), 0, True, "warmup"))
+                order += 1
+            for cell, fam, rep in units:
+                key = sha256_obj([phash, block, cell_key(cell), fam, rep])[:20]
+                split = assign_split(block, cell, fam)
+                rows.append(PlanRow(order, key, block, dict(cell), fam, _bin(fam), rep, False, split))
+                order += 1
     return rows
 
 

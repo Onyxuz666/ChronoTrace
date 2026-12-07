@@ -1,0 +1,83 @@
+protocol_id: phase0_local_instrument
+research_question: >-
+  Does ChronoTrace record client-boundary stream events and server aggregates from a
+  local Ollama server completely, monotonically and with small measured observer
+  overhead (gate G0)? Instrument validation only; no discrimination claim.
+construct: instrument validity of B0 event capture and B1 aggregates on a local stack
+population: two small local Ollama model artifacts on the user's own machine
+hypotheses:
+  - id: g0_instrument
+    "null": The instrument loses, reorders or mislabels events, or its records are incomplete.
+    alternative: At least 99 percent of planned attempts yield complete, monotonic, schema-valid records.
+    measurable_prediction: audit ok with completion >= 0.99, zero negative deltas, zero orphan events.
+    falsification_rule: any negative delta, lost event, orphan record, or completion below 0.99.
+    primary_endpoint_id: model_from_timing
+factors:
+  - id: model
+    role: target
+    levels: [llama32_1b, qwen25_1p5b]
+workload:
+  registry_id: synthetic_fixed_copy
+  length_bins: [64, 256]
+  prompts_per_bin: 1
+  max_output_tokens: 128
+  cache_bust_nonce: true
+design:
+  random_seed: 20261208
+  blocks: 4
+  repeats: 2
+  warmup_requests_per_block: 1
+  whole_plot_factor: model
+splits:
+  policy: leave_block_out
+  heldout_blocks: [4]
+metrics:
+  - id: model_from_timing
+    target_factor: model
+    feature_sets: [T0, T2, T3, X2]
+    baseline: P1
+confounds:
+  - description: model load time inside time-to-first-content
+    control: split-plot ordering by model with a warm-up per sub-block; attempts with load_duration above 50 ms are flagged and excluded
+    residual_risk: KV/prefix cache state unverified (nonce prefix only)
+  - description: thermal and background-load drift across blocks
+    control: randomized model order per block; per-block GPU snapshots
+    residual_risk: laptop power management not controlled; record plugged-in state manually
+  - description: different tokenizers across the two models
+    control: none in Phase 0 (plumbing only); reported via prompt_eval_count and eval_count
+    residual_risk: any apparent model signal may be a tokenizer/length effect
+missingness_policy: complete-case per feature set; coverage reported by class
+failure_policy: failures are outcomes; reported with denominators, never features
+stopping_rule: stop on budget, cancel, or 10 consecutive failed attempts
+budget:
+  local_only: true
+  max_requests: 50
+  max_tokens: 40000
+  max_wall_seconds: 7200
+  max_concurrency: 1
+  max_retry: 1
+  paid_cap_usd: 0.0
+  assumed_seconds_per_request: 10.0
+privacy:
+  allowed_hosts: [127.0.0.1, localhost, '::1']
+  content_retention: none
+  human_data_allowed: false
+execution:
+  adapter: ollama
+  observation_boundary: client_event
+  request_timeout_s: 180
+  ollama:
+    base_url: http://127.0.0.1:11434
+    model_factor: model
+    models:
+      llama32_1b: {tag: 'llama3.2:1b', digest: null}
+      qwen25_1p5b: {tag: 'qwen2.5:1.5b', digest: null}
+    temperature: 0.0
+    seed: 0
+    num_ctx: 2048
+    keep_alive: 10m
+    connect_timeout_s: 10
+    read_timeout_s: 90
+    load_flag_ms: 50
+review:
+  decision: pending
