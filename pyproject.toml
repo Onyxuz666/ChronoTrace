@@ -1,0 +1,51 @@
+[project]
+name = "chronotrace"
+version = "0.1.0.dev0"
+description = "Local-first laboratory for authorized temporal-trace benchmarking of AI inference systems (M0: offline synthetic scaffold)."
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = { text = "Proprietary - all rights reserved" }
+dependencies = [
+    "pydantic>=2.7,<3",
+    "typer>=0.12,<1",
+    "pyyaml>=6,<7",
+    "numpy>=1.26,<3",
+    "scikit-learn>=1.4,<2",
+]
+
+[project.scripts]
+chronotrace = "chronotrace.cli:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<9",
+    "ruff>=0.5",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chronotrace"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -m 'not live'"
+markers = [
+    "live: opt-in tests that touch a real local serving stack (never run in CI)",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+# (str, Enum) is kept deliberately: StrEnum changes str() output in serialized records.
+ignore = ["UP042"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/chronotrace/cli.py" = ["B008"]  # typer's documented default-argument idiom
+"src/chronotrace/analysis/report.py" = ["E501"]  # markdown table rows

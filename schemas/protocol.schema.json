@@ -1,0 +1,807 @@
+{
+  "$defs": {
+    "AdapterId": {
+      "enum": [
+        "fake",
+        "ollama"
+      ],
+      "title": "AdapterId",
+      "type": "string"
+    },
+    "Budget": {
+      "additionalProperties": false,
+      "properties": {
+        "assumed_seconds_per_request": {
+          "default": 10.0,
+          "description": "planning assumption until pilot measures p50/p95",
+          "exclusiveMinimum": 0,
+          "title": "Assumed Seconds Per Request",
+          "type": "number"
+        },
+        "auxiliary_reserve_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Auxiliary Reserve Tokens",
+          "type": "integer"
+        },
+        "local_only": {
+          "default": true,
+          "title": "Local Only",
+          "type": "boolean"
+        },
+        "max_concurrency": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Max Concurrency",
+          "type": "integer"
+        },
+        "max_requests": {
+          "minimum": 1,
+          "title": "Max Requests",
+          "type": "integer"
+        },
+        "max_retry": {
+          "default": 1,
+          "maximum": 5,
+          "minimum": 0,
+          "title": "Max Retry",
+          "type": "integer"
+        },
+        "max_tokens": {
+          "minimum": 1,
+          "title": "Max Tokens",
+          "type": "integer"
+        },
+        "max_wall_seconds": {
+          "exclusiveMinimum": 0,
+          "title": "Max Wall Seconds",
+          "type": "number"
+        },
+        "paid_cap_usd": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Paid Cap Usd",
+          "type": "number"
+        }
+      },
+      "required": [
+        "max_requests",
+        "max_tokens",
+        "max_wall_seconds"
+      ],
+      "title": "Budget",
+      "type": "object"
+    },
+    "Confound": {
+      "additionalProperties": false,
+      "properties": {
+        "control": {
+          "title": "Control",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "residual_risk": {
+          "title": "Residual Risk",
+          "type": "string"
+        }
+      },
+      "required": [
+        "description",
+        "control",
+        "residual_risk"
+      ],
+      "title": "Confound",
+      "type": "object"
+    },
+    "Constraint": {
+      "additionalProperties": false,
+      "description": "Whitelisted relation on typed factor levels.\n\n* ``excludes``: the assignments in ``when`` may not all co-occur.\n* ``requires``: if all assignments in ``when`` hold, each factor in\n  ``require`` must take one of the listed levels.\n* ``allowed_tuple``: over ``factors``, only the listed ``tuples`` are valid.",
+      "properties": {
+        "factors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Factors",
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "excludes",
+            "requires",
+            "allowed_tuple"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "require": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Require",
+          "type": "object"
+        },
+        "tuples": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Tuples",
+          "type": "array"
+        },
+        "when": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "When",
+          "type": "object"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Constraint",
+      "type": "object"
+    },
+    "Design": {
+      "additionalProperties": false,
+      "properties": {
+        "blocks": {
+          "maximum": 64,
+          "minimum": 1,
+          "title": "Blocks",
+          "type": "integer"
+        },
+        "method": {
+          "const": "full_factorial_blocked",
+          "default": "full_factorial_blocked",
+          "title": "Method",
+          "type": "string"
+        },
+        "random_seed": {
+          "minimum": 0,
+          "title": "Random Seed",
+          "type": "integer"
+        },
+        "repeats": {
+          "maximum": 64,
+          "minimum": 1,
+          "title": "Repeats",
+          "type": "integer"
+        },
+        "warmup_requests_per_block": {
+          "default": 0,
+          "maximum": 16,
+          "minimum": 0,
+          "title": "Warmup Requests Per Block",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "random_seed",
+        "blocks",
+        "repeats"
+      ],
+      "title": "Design",
+      "type": "object"
+    },
+    "Execution": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/AdapterId",
+          "default": "fake"
+        },
+        "fake": {
+          "$ref": "#/$defs/FakeAdapterOptions"
+        },
+        "max_events_per_attempt": {
+          "default": 100000,
+          "minimum": 8,
+          "title": "Max Events Per Attempt",
+          "type": "integer"
+        },
+        "observation_boundary": {
+          "$ref": "#/$defs/ObservationBoundary",
+          "default": "client_event"
+        },
+        "request_timeout_s": {
+          "default": 60.0,
+          "exclusiveMinimum": 0,
+          "title": "Request Timeout S",
+          "type": "number"
+        }
+      },
+      "title": "Execution",
+      "type": "object"
+    },
+    "Factor": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-z][a-z0-9_]{0,47}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "levels": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Levels",
+          "type": "array"
+        },
+        "role": {
+          "$ref": "#/$defs/FactorRole"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "levels"
+      ],
+      "title": "Factor",
+      "type": "object"
+    },
+    "FactorRole": {
+      "enum": [
+        "target",
+        "intervention",
+        "nuisance",
+        "block"
+      ],
+      "title": "FactorRole",
+      "type": "string"
+    },
+    "FakeAdapterOptions": {
+      "additionalProperties": false,
+      "description": "Synthetic process parameters. ``factor_signal`` plants a known effect of\ntarget factors on timing (positive control); ``null`` makes every\nconfiguration share the same process (negative control).",
+      "properties": {
+        "base_gap_ms": {
+          "default": 20.0,
+          "exclusiveMinimum": 0,
+          "title": "Base Gap Ms",
+          "type": "number"
+        },
+        "chunk_tokens_max": {
+          "default": 2,
+          "maximum": 16,
+          "minimum": 1,
+          "title": "Chunk Tokens Max",
+          "type": "integer"
+        },
+        "effect_size": {
+          "default": 0.15,
+          "minimum": 0,
+          "title": "Effect Size",
+          "type": "number"
+        },
+        "fault_rate": {
+          "default": 0.0,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Fault Rate",
+          "type": "number"
+        },
+        "jitter_frac": {
+          "default": 0.25,
+          "minimum": 0,
+          "title": "Jitter Frac",
+          "type": "number"
+        },
+        "scenario": {
+          "default": "factor_signal",
+          "enum": [
+            "factor_signal",
+            "null"
+          ],
+          "title": "Scenario",
+          "type": "string"
+        }
+      },
+      "title": "FakeAdapterOptions",
+      "type": "object"
+    },
+    "FeatureSet": {
+      "enum": [
+        "P0",
+        "P1",
+        "T0",
+        "T1",
+        "T2",
+        "T3",
+        "X2"
+      ],
+      "title": "FeatureSet",
+      "type": "string"
+    },
+    "GapUnit": {
+      "enum": [
+        "chunk",
+        "token"
+      ],
+      "title": "GapUnit",
+      "type": "string"
+    },
+    "Hypothesis": {
+      "additionalProperties": false,
+      "properties": {
+        "alternative": {
+          "minLength": 10,
+          "title": "Alternative",
+          "type": "string"
+        },
+        "falsification_rule": {
+          "minLength": 10,
+          "title": "Falsification Rule",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_]{0,47}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "measurable_prediction": {
+          "minLength": 10,
+          "title": "Measurable Prediction",
+          "type": "string"
+        },
+        "null": {
+          "minLength": 10,
+          "title": "Null",
+          "type": "string"
+        },
+        "primary_endpoint_id": {
+          "pattern": "^[a-z][a-z0-9_]{0,47}$",
+          "title": "Primary Endpoint Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "null",
+        "alternative",
+        "measurable_prediction",
+        "falsification_rule",
+        "primary_endpoint_id"
+      ],
+      "title": "Hypothesis",
+      "type": "object"
+    },
+    "Metric": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline": {
+          "$ref": "#/$defs/FeatureSet",
+          "default": "P0"
+        },
+        "feature_sets": {
+          "items": {
+            "$ref": "#/$defs/FeatureSet"
+          },
+          "minItems": 1,
+          "title": "Feature Sets",
+          "type": "array"
+        },
+        "gap_unit": {
+          "$ref": "#/$defs/GapUnit",
+          "default": "chunk"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_]{0,47}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "practical_margin_bits": {
+          "default": 0.05,
+          "minimum": 0,
+          "title": "Practical Margin Bits",
+          "type": "number"
+        },
+        "target_factor": {
+          "pattern": "^[a-z][a-z0-9_]{0,47}$",
+          "title": "Target Factor",
+          "type": "string"
+        },
+        "uncertainty_method": {
+          "const": "group_bootstrap",
+          "default": "group_bootstrap",
+          "title": "Uncertainty Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "target_factor",
+        "feature_sets"
+      ],
+      "title": "Metric",
+      "type": "object"
+    },
+    "ObservationBoundary": {
+      "enum": [
+        "client_event",
+        "server_aggregate",
+        "server_event"
+      ],
+      "title": "ObservationBoundary",
+      "type": "string"
+    },
+    "Privacy": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_hosts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Hosts",
+          "type": "array"
+        },
+        "content_retention": {
+          "default": "none",
+          "enum": [
+            "none",
+            "hash"
+          ],
+          "title": "Content Retention",
+          "type": "string"
+        },
+        "human_data_allowed": {
+          "default": false,
+          "title": "Human Data Allowed",
+          "type": "boolean"
+        }
+      },
+      "title": "Privacy",
+      "type": "object"
+    },
+    "Review": {
+      "additionalProperties": false,
+      "properties": {
+        "approval_hash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Approval Hash"
+        },
+        "decision": {
+          "default": "pending",
+          "enum": [
+            "pending",
+            "approved",
+            "rejected"
+          ],
+          "title": "Decision",
+          "type": "string"
+        },
+        "issues": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Issues",
+          "type": "array"
+        }
+      },
+      "title": "Review",
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "properties": {
+        "claim": {
+          "title": "Claim",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        },
+        "verification_status": {
+          "default": "unverified",
+          "enum": [
+            "verified",
+            "unverified"
+          ],
+          "title": "Verification Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "claim"
+      ],
+      "title": "Source",
+      "type": "object"
+    },
+    "Splits": {
+      "additionalProperties": false,
+      "properties": {
+        "confirmation_blocks": {
+          "description": "sealed; never read by exploratory analysis",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Confirmation Blocks",
+          "type": "array"
+        },
+        "heldout_blocks": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Heldout Blocks",
+          "type": "array"
+        },
+        "heldout_prompt_families": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Heldout Prompt Families",
+          "type": "array"
+        },
+        "heldout_tuples": {
+          "items": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "title": "Heldout Tuples",
+          "type": "array"
+        },
+        "policy": {
+          "enum": [
+            "leave_block_out",
+            "heldout_prompt_family",
+            "heldout_tuple"
+          ],
+          "title": "Policy",
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy"
+      ],
+      "title": "Splits",
+      "type": "object"
+    },
+    "WorkloadTemplate": {
+      "additionalProperties": false,
+      "properties": {
+        "length_bins": {
+          "description": "nominal input tokens per bin",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 1,
+          "title": "Length Bins",
+          "type": "array"
+        },
+        "max_output_tokens": {
+          "maximum": 4096,
+          "minimum": 1,
+          "title": "Max Output Tokens",
+          "type": "integer"
+        },
+        "prompts_per_bin": {
+          "maximum": 64,
+          "minimum": 1,
+          "title": "Prompts Per Bin",
+          "type": "integer"
+        },
+        "registry_id": {
+          "const": "synthetic_fixed_copy",
+          "title": "Registry Id",
+          "type": "string"
+        },
+        "template_overhead_tokens": {
+          "default": 32,
+          "minimum": 0,
+          "title": "Template Overhead Tokens",
+          "type": "integer"
+        },
+        "version": {
+          "default": "1",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "registry_id",
+        "length_bins",
+        "prompts_per_bin",
+        "max_output_tokens"
+      ],
+      "title": "WorkloadTemplate",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "artifact_version": {
+      "default": "0",
+      "title": "Artifact Version",
+      "type": "string"
+    },
+    "budget": {
+      "$ref": "#/$defs/Budget"
+    },
+    "cluster_unit": {
+      "default": "block",
+      "enum": [
+        "block",
+        "session",
+        "prompt_family"
+      ],
+      "title": "Cluster Unit",
+      "type": "string"
+    },
+    "confounds": {
+      "items": {
+        "$ref": "#/$defs/Confound"
+      },
+      "title": "Confounds",
+      "type": "array"
+    },
+    "constraints": {
+      "items": {
+        "$ref": "#/$defs/Constraint"
+      },
+      "title": "Constraints",
+      "type": "array"
+    },
+    "construct": {
+      "minLength": 3,
+      "title": "Construct",
+      "type": "string"
+    },
+    "design": {
+      "$ref": "#/$defs/Design"
+    },
+    "execution": {
+      "$ref": "#/$defs/Execution"
+    },
+    "factors": {
+      "items": {
+        "$ref": "#/$defs/Factor"
+      },
+      "minItems": 1,
+      "title": "Factors",
+      "type": "array"
+    },
+    "failure_policy": {
+      "default": "failures are outcomes; reported with denominators, never features",
+      "title": "Failure Policy",
+      "type": "string"
+    },
+    "hypotheses": {
+      "items": {
+        "$ref": "#/$defs/Hypothesis"
+      },
+      "minItems": 1,
+      "title": "Hypotheses",
+      "type": "array"
+    },
+    "metrics": {
+      "items": {
+        "$ref": "#/$defs/Metric"
+      },
+      "minItems": 1,
+      "title": "Metrics",
+      "type": "array"
+    },
+    "missingness_policy": {
+      "default": "complete-case per feature set; coverage reported by class",
+      "title": "Missingness Policy",
+      "type": "string"
+    },
+    "multiplicity_policy": {
+      "default": "Holm over predeclared secondary hypotheses",
+      "title": "Multiplicity Policy",
+      "type": "string"
+    },
+    "parent_hash": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Hash"
+    },
+    "population": {
+      "title": "Population",
+      "type": "string"
+    },
+    "privacy": {
+      "$ref": "#/$defs/Privacy"
+    },
+    "protocol_id": {
+      "pattern": "^[a-z][a-z0-9_]{0,47}$",
+      "title": "Protocol Id",
+      "type": "string"
+    },
+    "research_question": {
+      "minLength": 10,
+      "title": "Research Question",
+      "type": "string"
+    },
+    "review": {
+      "$ref": "#/$defs/Review"
+    },
+    "sampling_unit": {
+      "default": "request",
+      "enum": [
+        "request",
+        "episode"
+      ],
+      "title": "Sampling Unit",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/$defs/Source"
+      },
+      "title": "Sources",
+      "type": "array"
+    },
+    "splits": {
+      "$ref": "#/$defs/Splits"
+    },
+    "stopping_rule": {
+      "default": "stop on budget, cancel, or repeated adapter failure",
+      "title": "Stopping Rule",
+      "type": "string"
+    },
+    "workload": {
+      "$ref": "#/$defs/WorkloadTemplate"
+    }
+  },
+  "required": [
+    "protocol_id",
+    "research_question",
+    "construct",
+    "hypotheses",
+    "population",
+    "factors",
+    "workload",
+    "design",
+    "splits",
+    "metrics",
+    "budget"
+  ],
+  "title": "Protocol",
+  "type": "object"
+}

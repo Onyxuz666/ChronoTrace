@@ -1,0 +1,56 @@
+# Offline synthetic smoke protocol. Fake adapter only: no network, GPU, keys or spend.
+# Results are planted-by-construction and validate the pipeline, not any hypothesis.
+protocol_id: smoke_synthetic
+research_question: >-
+  Does the analysis pipeline recover a planted, known timing effect of synthetic
+  model and stack levels from client-boundary inter-chunk gaps, and report no
+  signal under the null control?
+construct: pipeline recovery of planted synthetic timing effects
+population: synthetic fake-adapter processes only
+hypotheses:
+  - id: h1_synthetic
+    "null": Held-out timing features give no log-loss gain over the class prior for the synthetic model label.
+    alternative: Held-out timing features give positive log-loss gain over the class prior for the synthetic model label.
+    measurable_prediction: gain_bits_vs_P0 for T0 on block 4 exceeds 0.05 bits/request.
+    falsification_rule: gain at or below 0.05 bits/request on the held-out block.
+    primary_endpoint_id: model_from_timing
+factors:
+  - {id: model, role: target, levels: [synth_m1, synth_m2]}
+  - {id: stack, role: target, levels: [synth_s1, synth_s2]}
+workload:
+  registry_id: synthetic_fixed_copy
+  length_bins: [64, 256]
+  prompts_per_bin: 2
+  max_output_tokens: 96
+design:
+  random_seed: 20261207
+  blocks: 4
+  repeats: 2
+  warmup_requests_per_block: 1
+splits:
+  policy: leave_block_out
+  heldout_blocks: [4]
+metrics:
+  - id: model_from_timing
+    target_factor: model
+    feature_sets: [T0, T2, T3, X2]
+    baseline: P1
+  - id: stack_from_timing
+    target_factor: stack
+    feature_sets: [T0, T2, T3, X2]
+    baseline: P1
+confounds:
+  - description: collection order / block drift
+    control: randomized order within every block; held-out block evaluation
+    residual_risk: none in synthetic data; real drift untested
+budget:
+  local_only: true
+  max_requests: 200
+  max_tokens: 200000
+  max_wall_seconds: 3600
+  max_retry: 1
+  assumed_seconds_per_request: 0.05
+execution:
+  adapter: fake
+  observation_boundary: client_event
+  fake: {scenario: factor_signal, effect_size: 0.15}

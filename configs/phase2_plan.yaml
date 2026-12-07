@@ -1,0 +1,82 @@
+# Planning fixture (fake adapter). Exercises the exact section-7 cardinalities.
+# Not runnable against a real stack in M0.
+protocol_id: phase2_plan
+research_question: 'Planning fixture for the Phase 2 crossed pilot (768 attempts) design in RESEARCH_AND_BUILD.md
+  section 7. Fake adapter only in M0: used for cardinality, budget and split checks, never as evidence.'
+construct: design cardinality and budget feasibility
+population: synthetic fake-adapter processes only
+hypotheses:
+- id: h1_synthetic
+  'null': Held-out timing features give no log-loss gain over the class prior for the synthetic model
+    label.
+  alternative: Held-out timing features give positive log-loss gain over the class prior for the synthetic
+    model label.
+  measurable_prediction: gain_bits_vs_P0 for T0 on block 4 exceeds 0.05 bits/request.
+  falsification_rule: gain at or below 0.05 bits/request on the held-out block.
+  primary_endpoint_id: model_from_timing
+factors:
+- id: model
+  role: target
+  levels:
+  - m1
+  - m2
+- id: stack
+  role: target
+  levels:
+  - s1
+  - s2
+- id: load
+  role: nuisance
+  levels:
+  - idle
+  - conc2
+workload:
+  registry_id: synthetic_fixed_copy
+  length_bins:
+  - 64
+  - 256
+  prompts_per_bin: 4
+  max_output_tokens: 128
+design:
+  random_seed: 20261207
+  blocks: 4
+  repeats: 3
+  warmup_requests_per_block: 0
+splits:
+  policy: leave_block_out
+  heldout_blocks:
+  - 4
+metrics:
+- id: model_from_timing
+  target_factor: model
+  feature_sets:
+  - T0
+  - T2
+  - T3
+  - X2
+  baseline: P1
+- id: stack_from_timing
+  target_factor: stack
+  feature_sets:
+  - T0
+  - T2
+  - T3
+  - X2
+  baseline: P1
+confounds:
+- description: collection order / block drift
+  control: randomized order within every block; held-out block evaluation
+  residual_risk: none in synthetic data; real drift untested
+budget:
+  local_only: true
+  max_requests: 768
+  max_tokens: 500000
+  max_wall_seconds: 43200
+  max_retry: 1
+  assumed_seconds_per_request: 10.0
+execution:
+  adapter: fake
+  observation_boundary: client_event
+  fake:
+    scenario: factor_signal
+    effect_size: 0.15
