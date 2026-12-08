@@ -29,7 +29,8 @@ Build an authorized, local-first benchmark laboratory for testing whether observ
 ## Repository state and working commands (added at M0)
 Status: **M0 + M1 implemented** (offline scaffold; local Ollama adapter) plus the
 data-quality additions in `docs/decisions/0003-*.md`. No real stack has been measured.
-Decisions/departures: `docs/decisions/0001-*.md` (M0), `0002-*.md` (M1), `0003-*.md`. `docs/protocols/phase0_local.yaml` is unpinned and
+Decisions/departures: `docs/decisions/0001-*.md` (M0), `0002-*.md` (M1), `0003-*.md`, `0004-*.md` (parked
+H6 design note; no code). `docs/protocols/phase0_local.yaml` is unpinned and
 unapproved: never run `chronotrace approve` on the user's behalf — approval is theirs.
 
 ```bash
