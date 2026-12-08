@@ -57,6 +57,8 @@ For a target component Y and permitted observable context W, the conceptual quan
 
 **H5 (future human-AI composition):** consented mixed human/system workflows may have measurable interaction-level timing structure beyond either isolated process. Null: aggregate signal is explained by task, UI, individual timing or machine pipeline. Do not start H5 until an ethics/privacy protocol and an adequately crossed pilot exist.
 
+**H6 (parked; multi-boundary interaction timing, see `docs/decisions/0004-parked-multi-boundary-timing.md`):** one agent session recorded at several boundaries at once (B0–B2 plus agent-loop, host-process, VM-flow and, under Phase 4 rules, human-input events) on benign tasks in an owned VM. H6a: actor mode (LLM agent / human / script) is predictable at the host-process boundary beyond rate-only baselines. H6b: agent inter-command gaps decompose into inference, tool-runtime and orchestration components. H6c: held-out gain is measured per boundary; for nested boundaries it cannot rise outward, so a rise is an audit failure. H6d: signal under parallel task branches. Null for H6a: rate explains the gain. Do not start until the gates in that note pass.
+
 **Optional separate cognitive track:** generate temporal ordering, interval arithmetic, periodic synchronization, or causal temporal-reasoning tasks with deterministic solvers. Measure answer quality separately from runtime. Never interpret slow/fast as intelligence without controlled evidence.
 
 ## 4. Architecture and trust boundaries
